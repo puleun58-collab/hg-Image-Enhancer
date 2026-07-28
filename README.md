@@ -6,6 +6,16 @@
 - 프로덕션: https://hg-image-enhancer.vercel.app
 - 최신 배포는 Vercel 프로덕션 별칭에 연결된다.
 
+### 배포 절차
+
+`master` 브랜치를 GitHub `origin`에 푸시하면 연결된 Vercel 프로젝트가 배포를 시작한다. 자동 배포 상태는 Vercel 대시보드에서 확인하며, 자동 배포를 기다리지 않고 현재 커밋을 명시적으로 프로덕션에 배포해야 할 때는 다음 명령을 사용한다.
+
+```bash
+npx vercel --prod
+```
+
+배포 후에는 프로덕션 주소와 `/models/Xenova/swin2SR-realworld-sr-x4-64-bsrgan-psnr/` 아래의 로컬 모델 파일이 정상 응답하는지 확인한다.
+
 ## 요구 환경
 - Node.js 20+
 - npm 10+
@@ -23,9 +33,9 @@ npm install
 
 - 추론 런타임은 `@huggingface/transformers@3.8.1`을 번들하며 외부 CDN 모듈을 import하지 않는다.
 - 모델은 `public/models/Xenova/swin2SR-realworld-sr-x4-64-bsrgan-psnr/`에 고정 리비전으로 보관한다.
-- 출처, 리비전, 파일별 SHA-256은 모델 폴더의 `SOURCE.md`에서 확인할 수 있다.
+- 출처, 고정 리비전, 파일별 SHA-256은 모델 폴더의 `SOURCE.md`에서 확인할 수 있고, 모델 라이선스는 같은 폴더의 `LICENSE`에 보관한다.
 - ONNX WASM은 Vite가 해시된 `/assets/` 자산으로 생성한다. 배포 시 모델 약 21.4MB와 WASM 약 21.6MB에 장기 캐시 헤더 사용을 권장한다.
-- 아래 명령은 실제 4x 결과 크기와 로컬 모델/WASM 요청, 외부 요청 0건을 검증하고 `artifacts/qa-matrix/qa-four-x.json`을 만든다.
+- 아래 명령은 실제 4x 결과 크기와 로컬 모델/WASM 요청, 외부 요청 0건을 검증하고 `artifacts/generated/qa-four-x/qa-four-x.json`을 만든다.
 
 ```bash
 npm run qa:4x
@@ -75,15 +85,25 @@ npm run qa:matrix
    - 데스크톱 Chromium (`desktop-chromium`)
    - 데스크톱 Firefox (`desktop-firefox`)
 4. 각 주요 fixture에 대해 미리보기 3회 실행 시간을 수집하고 중앙값을 계산
-5. PNG/JPG 저장 시간, 저장 파일, 미리보기/내보내기 패리티 근거를 `artifacts/qa-matrix/`에 저장
+5. PNG/JPG 저장 시간, 저장 파일, 미리보기/내보내기 패리티 근거를 `artifacts/generated/qa-matrix/`에 저장
 6. 390px 반응형, 키보드 접근성, 처리 중 잠금, 대용량 선택 포커스, 다크 모드 화면을 검증
 7. 실제 Android Chrome UA에서 호환성 차단 화면과 가로 스크롤 여부를 검증
-8. 결과를 `artifacts/qa-matrix/qa-matrix.json`에 저장
+8. 결과를 `artifacts/generated/qa-matrix/qa-matrix.json`에 저장
 
 주의:
 - `qa:matrix`는 현재 데스크톱 공식 지원 범위만 자동 검증한다.
 - 모바일 브라우저는 출시 지원 범위에 포함하지 않지만, 실제 모바일 UA에서 차단 안내가 정상적으로 표시되는지는 자동 검증한다.
 - 패리티 비교 Canvas는 앱 미리보기와 동일한 `imageSmoothingQuality = "medium"`을 사용해 브라우저 기본 리샘플링 차이를 제거한다.
+- `qa:matrix`와 `qa:4x`는 각자 생성하는 폴더만 실행 전에 정리하며, 실패 시 원인 분석에 필요한 로컬 결과를 남긴다.
+
+### 3) QA 산출물과 대표 자료
+
+- `artifacts/reference/`는 사람이 검토할 대표 검증 자료이며 Git에 포함한다.
+- `artifacts/generated/`는 QA 실행 시 생성되는 전체 결과이며 Git에 포함하지 않는다.
+- 전체 보고서, 브라우저별 스크린샷, PNG/JPG 내보내기 결과는 로컬의 `artifacts/generated/`에서 확인할 수 있다.
+- 일반 QA 실행은 대표 자료를 변경하지 않는다. 최신 `qa:matrix`와 `qa:4x`가 모두 성공한 뒤 `npm run qa:reference`를 명시적으로 실행해야 대표 자료가 갱신된다.
+- `artifacts/generated/`를 삭제해도 다음 QA 실행에서 다시 만들어진다. `npm run clean:qa`는 `generated/`와 `tmp/`만 삭제한다.
+- 자세한 정책과 갱신 조건은 `artifacts/README.md`에 정리되어 있다.
 
 ## 폴더 구조
 ```text
@@ -109,13 +129,19 @@ npm run qa:matrix
 │  ├─ oversize.png            # 선택형 downscale 경로 검증용 샘플
 │  └─ force-downscale-28mp.jpg# 강제 downscale 경로 검증용 샘플
 ├─ scripts/
-│  └─ qa-matrix.mjs           # 자동 브라우저 QA 스크립트
+│  ├─ qa-matrix.mjs           # 자동 브라우저 QA 스크립트
+│  ├─ qa-four-x.mjs           # 로컬 4x 모델 QA 스크립트
+│  ├─ update-qa-reference.mjs # 성공한 QA 결과로 대표 자료 갱신
+│  └─ clean-qa.mjs            # 로컬 생성 QA 결과만 정리
 ├─ artifacts/
-│  ├─ browser-smoke-ko.png    # 한국어 UI 스모크 검증 스크린샷
-│  ├─ browser-automation.json # 데스크톱 브라우저 자동화 검증 기록
-│  ├─ adversarial-report.txt  # 데스크톱 기준 adversarial 검증 요약
-│  ├─ quality-gate-desktop.json # 최종 품질 게이트 입력 자료
-│  └─ qa-matrix/              # 자동 검증 결과와 생성 산출물
+│  ├─ README.md               # QA 산출물 보관·갱신 정책
+│  ├─ reference/              # Git에 포함하는 소수의 대표 검증 자료
+│  │  ├─ browser-smoke-ko.png
+│  │  └─ latest-summary.json
+│  ├─ generated/              # QA마다 재생성되는 로컬 결과, Git 제외
+│  │  ├─ qa-matrix/
+│  │  └─ qa-four-x/
+│  └─ tmp/                    # 실행 중 임시 파일, Git 제외
 ├─ index.html                 # Vite HTML 엔트리
 ├─ package.json               # 스크립트/의존성 정의
 └─ README.md                  # 현재 문서
@@ -129,6 +155,9 @@ npm run build
 npm run dev
 npm run preview -- --host 127.0.0.1 --port 4674 --strictPort
 npm run qa:matrix
+npm run qa:4x
+npm run qa:reference
+npm run clean:qa
 ```
 
 ## 오류 대응 방법
@@ -180,8 +209,8 @@ npx playwright install chromium firefox
 
 ### 6) 자동 QA 도중 실패했을 때
 우선 확인할 항목:
-1. `artifacts/qa-matrix/qa-matrix.json`에서 어떤 타깃이 실패했는지 확인
-2. 같은 폴더의 스크린샷과 저장 산출물 확인
+1. `artifacts/generated/qa-matrix/qa-matrix.json`에서 어떤 타깃이 실패했는지 확인
+2. 같은 폴더의 브라우저별 스크린샷과 저장 산출물 확인
 3. 아래 순서로 다시 실행
 ```bash
 npm test
@@ -210,5 +239,6 @@ npm run build
 11. `2x 업스케일` 결과가 단순히 커지기만 하지 않고, `Original` 대비 가장자리와 대비가 과하게 뭉개지지 않는지 확인
 12. `4x 업스케일`은 데스크톱 Chromium에서만 활성화되고, 작은 원본에서는 실제 4배 결과가 생성되는지 확인
 ## 참고
-- `qa:matrix`는 자동 검증 결과를 누적 산출물로 남긴다.
+- `qa:matrix`와 `qa:4x`의 전체 결과는 로컬 전용 산출물이며 실행할 때마다 해당 명령의 폴더를 새로 만든다.
+- 오프라인 4x 추론을 위해 로컬 모델 파일은 저장소에 포함하며, Vercel 정적 배포에서도 `/models/` 경로로 제공한다.
 - `.gjc/` 폴더는 GJC 워크플로 상태/계획/증적용 내부 폴더다.

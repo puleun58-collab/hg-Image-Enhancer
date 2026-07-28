@@ -1,0 +1,15 @@
+{
+  "verifiedAt": "2026-07-28T23:24:34.745Z",
+  "commit": "7982d62d5e5e56a92d0cbab74f098909a6942a6e",
+  "targets": {
+    "desktop-chromium": "passed",
+    "desktop-firefox": "passed",
+    "fourX": "passed"
+  },
+  "checks": {
+    "unit": true,
+    "build": true,
+    "previewExportParity": true,
+    "localModelOnly": true
+  }
+}

@@ -10,6 +10,7 @@ node_modules/
 dist/
 build/
 output/
+*.tsbuildinfo
 
 # Logs
 logs/
@@ -22,8 +23,31 @@ pnpm-debug.log*
 # GJC runtime
 .gjc/
 .codegraph/
-*.tsbuildinfo
-artifacts/qa-matrix/mobile-*
+
+# Generated QA outputs
+/artifacts/generated/
+/artifacts/tmp/
+/artifacts/downloads/
+/artifacts/traces/
+/artifacts/videos/
+/artifacts/qa-matrix/
+/artifacts/ui-audit/
+/artifacts/*.png
+/artifacts/*.jpg
+/artifacts/*.jpeg
+/artifacts/*.json
+/artifacts/*.txt
+
+# Keep selected QA references and policy documentation
+!/artifacts/README.md
+!/artifacts/reference/
+!/artifacts/reference/**
+
+# Playwright outputs
+/test-results/
+/playwright-report/
+/blob-report/
+/.playwright/
 
 # Cache files and directories
 .cache/

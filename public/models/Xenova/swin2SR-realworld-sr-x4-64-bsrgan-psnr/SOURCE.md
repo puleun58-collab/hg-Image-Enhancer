@@ -3,6 +3,8 @@
 - Source: `Xenova/swin2SR-realworld-sr-x4-64-bsrgan-psnr`
 - Revision: `5265ec378455585b81765de45c266b3be324d912`
 - Upstream: https://huggingface.co/Xenova/swin2SR-realworld-sr-x4-64-bsrgan-psnr
+- Base model: https://huggingface.co/caidas/swin2SR-realworld-sr-x4-64-bsrgan-psnr
+- License: Apache-2.0 (full terms in `LICENSE`)
 - Purpose: local `q8` image-to-image inference for the 4x enhancement path
 
 ## Included files
@@ -15,3 +17,5 @@
 | `onnx/model_quantized.onnx` | 21,438,622 | `9e9bae06e1c280a1f2f5ab093312ee1ec39186afc8912259bb9e3de838f85fb8` |
 
 Only the files required by the `q8` browser pipeline are vendored. Other precision variants are intentionally excluded.
+
+The byte counts and SHA-256 values above describe the Git repository blobs with LF line endings. A Windows checkout configured with automatic CRLF conversion can have different working-tree hashes for the JSON files without changing the committed model content.

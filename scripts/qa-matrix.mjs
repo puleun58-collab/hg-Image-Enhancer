@@ -1,4 +1,5 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
@@ -7,7 +8,7 @@ import { chromium, devices, firefox } from "playwright";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
-const artifactsDir = path.join(root, "artifacts", "qa-matrix");
+const artifactsDir = path.join(root, "artifacts", "generated", "qa-matrix");
 const previewPort = 4574;
 const previewUrl = `http://127.0.0.1:${previewPort}`;
 const shellCommand = process.env.ComSpec || "cmd.exe";
@@ -33,16 +34,19 @@ const fixtureNames = {
   oversize: "force-downscale-28mp.jpg",
 };
 
+await rm(artifactsDir, { recursive: true, force: true });
 await mkdir(artifactsDir, { recursive: true });
+const startedAt = Date.now();
 const server = startPreviewServer();
+const report = {
+  status: "running",
+  url: previewUrl,
+  generatedAt: new Date().toISOString(),
+  targets: [],
+};
 
 try {
   await waitForPreview(server, previewUrl);
-  const report = {
-    url: previewUrl,
-    generatedAt: new Date().toISOString(),
-    targets: [],
-  };
 
   for (const target of targets) {
     report.targets.push(await runTarget(target));
@@ -52,10 +56,26 @@ try {
   report.accessibility = await runAccessibilityChecks();
   report.darkMode = await runDarkModeVisual();
   report.mobileSupport = await runMobileSupportVisual();
+  report.durationMs = Date.now() - startedAt;
+  report.status = allChecksPassed(report) ? "passed" : "failed";
 
   const outPath = path.join(artifactsDir, "qa-matrix.json");
   await writeFile(outPath, JSON.stringify(report, null, 2));
-  console.log(JSON.stringify({ report: outPath, targets: report.targets.map((target) => ({ id: target.id, status: target.status })) }, null, 2));
+  console.log(JSON.stringify({
+    report: toRepoPath(outPath),
+    status: report.status,
+    targets: report.targets.map((target) => ({ id: target.id, status: target.status })),
+  }, null, 2));
+
+  if (report.status !== "passed") {
+    process.exitCode = 1;
+  }
+} catch (error) {
+  report.status = "failed";
+  report.durationMs = Date.now() - startedAt;
+  report.error = error instanceof Error ? error.message : String(error);
+  await writeFile(path.join(artifactsDir, "qa-matrix.json"), JSON.stringify(report, null, 2));
+  throw error;
 } finally {
   await stopPreviewServer(server);
 }
@@ -117,6 +137,8 @@ async function waitForPreview(server, url) {
 async function runTarget(target) {
   const browser = await target.browserType.launch({ headless: true });
   try {
+    const targetDir = path.join(artifactsDir, target.id);
+    await mkdir(targetDir, { recursive: true });
     const context = await browser.newContext(target.contextOptions);
     const page = await context.newPage();
     await page.goto(previewUrl, { waitUntil: "networkidle" });
@@ -154,8 +176,9 @@ async function runTarget(target) {
         }
 
         if (fixture === fixtureNames.text && iteration === 1) {
-          readyScreenshotPath = path.join(artifactsDir, `${target.id}-ready.png`);
-          await page.screenshot({ path: readyScreenshotPath, fullPage: true });
+          const readyPath = path.join(targetDir, "ready.png");
+          await page.screenshot({ path: readyPath, fullPage: true });
+          readyScreenshotPath = await fileMetadata(readyPath);
         }
       }
 
@@ -180,8 +203,9 @@ async function runTarget(target) {
       });
     }
 
-    const screenshotPath = path.join(artifactsDir, `${target.id}.png`);
-    await page.screenshot({ path: screenshotPath, fullPage: true });
+    const screenshotFile = path.join(targetDir, "final.png");
+    await page.screenshot({ path: screenshotFile, fullPage: true });
+    const screenshotPath = await fileMetadata(screenshotFile);
 
     const maxPreviewMedianMs = Math.max(...timingSeries.map((entry) => entry.previewMedianMs));
     const previewTimingPass = timingSeries.every((entry) => entry.previewMedianMs <= 10000);
@@ -415,7 +439,9 @@ async function captureDownload(page, targetId, fixture, formatLabel, iteration) 
   const suggestedFilename = download.suggestedFilename();
   const extension = path.extname(suggestedFilename) || (formatLabel === 'JPG' ? '.jpg' : '.png');
   const fixtureStem = path.parse(fixture).name;
-  const savedPath = path.join(artifactsDir, `${targetId}-${fixtureStem}-${formatLabel.toLowerCase()}-run${iteration}${extension}`);
+  const exportDir = path.join(artifactsDir, targetId, "exports", fixtureStem);
+  await mkdir(exportDir, { recursive: true });
+  const savedPath = path.join(exportDir, `${formatLabel.toLowerCase()}-run${iteration}${extension}`);
   await download.saveAs(savedPath);
 
   return {
@@ -423,7 +449,7 @@ async function captureDownload(page, targetId, fixture, formatLabel, iteration) 
     iteration,
     durationMs: Date.now() - startedAt,
     suggestedFilename,
-    savedPath,
+    savedFile: await fileMetadata(savedPath),
   };
 }
 
@@ -481,8 +507,10 @@ async function runResponsiveVisual() {
     await compareControl.focus();
     await compareControl.press('ArrowRight');
 
-    const screenshotPath = path.join(artifactsDir, 'responsive-390-ready.png');
-    await page.screenshot({ path: screenshotPath, fullPage: true });
+    const screenshotFile = path.join(artifactsDir, 'visuals', 'responsive-390-ready.png');
+    await mkdir(path.dirname(screenshotFile), { recursive: true });
+    await page.screenshot({ path: screenshotFile, fullPage: true });
+    const screenshotPath = await fileMetadata(screenshotFile);
 
     return await page.evaluate((savedPath) => ({
       status: document.documentElement.scrollWidth <= window.innerWidth ? 'passed' : 'failed',
@@ -598,8 +626,10 @@ async function runDarkModeVisual() {
     });
     const page = await context.newPage();
     await page.goto(previewUrl, { waitUntil: "networkidle" });
-    const screenshotPath = path.join(artifactsDir, 'desktop-dark-idle.png');
-    await page.screenshot({ path: screenshotPath, fullPage: true });
+    const screenshotFile = path.join(artifactsDir, 'visuals', 'desktop-dark-idle.png');
+    await mkdir(path.dirname(screenshotFile), { recursive: true });
+    await page.screenshot({ path: screenshotFile, fullPage: true });
+    const screenshotPath = await fileMetadata(screenshotFile);
 
     return await page.evaluate((savedPath) => {
       const rootStyle = getComputedStyle(document.documentElement);
@@ -626,8 +656,10 @@ async function runMobileSupportVisual() {
     const context = await browser.newContext({ ...devices['Pixel 7'] });
     const page = await context.newPage();
     await page.goto(previewUrl, { waitUntil: "networkidle" });
-    const screenshotPath = path.join(artifactsDir, 'mobile-chromium-blocked.png');
-    await page.screenshot({ path: screenshotPath, fullPage: true });
+    const screenshotFile = path.join(artifactsDir, 'visuals', 'mobile-chromium-blocked.png');
+    await mkdir(path.dirname(screenshotFile), { recursive: true });
+    await page.screenshot({ path: screenshotFile, fullPage: true });
+    const screenshotPath = await fileMetadata(screenshotFile);
 
     return await page.evaluate((savedPath) => {
       const phase = document.querySelector('[data-phase]')?.getAttribute('data-phase') ?? null;
@@ -651,4 +683,26 @@ function median(values) {
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
   return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+}
+
+function allChecksPassed(currentReport) {
+  return currentReport.targets.length === targets.length
+    && currentReport.targets.every((target) => target.status === "passed")
+    && currentReport.responsive?.status === "passed"
+    && currentReport.accessibility?.status === "passed"
+    && currentReport.darkMode?.status === "passed"
+    && currentReport.mobileSupport?.status === "passed";
+}
+
+function toRepoPath(filePath) {
+  return path.relative(root, filePath).split(path.sep).join("/");
+}
+
+async function fileMetadata(filePath) {
+  const [contents, details] = await Promise.all([readFile(filePath), stat(filePath)]);
+  return {
+    path: toRepoPath(filePath),
+    bytes: details.size,
+    sha256: createHash("sha256").update(contents).digest("hex"),
+  };
 }

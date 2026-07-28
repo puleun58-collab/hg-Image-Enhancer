@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
@@ -6,10 +6,18 @@ import process from "node:process";
 import { chromium } from "playwright";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const artifactsDir = path.join(root, "artifacts", "qa-matrix");
+const artifactsDir = path.join(root, "artifacts", "generated", "qa-four-x");
 const previewPort = 4575;
 const previewUrl = `http://127.0.0.1:${previewPort}`;
 const viteCliPath = path.join(root, "node_modules", "vite", "bin", "vite.js");
+await rm(artifactsDir, { recursive: true, force: true });
+await mkdir(artifactsDir, { recursive: true });
+const startedAt = Date.now();
+const reportPath = path.join(artifactsDir, "qa-four-x.json");
+let report = {
+  status: "running",
+  generatedAt: new Date().toISOString(),
+};
 const server = spawn(
   process.execPath,
   [viteCliPath, "preview", "--host", "127.0.0.1", "--port", String(previewPort), "--strictPort"],
@@ -18,15 +26,26 @@ const server = spawn(
 
 try {
   await waitForPreview(server);
-  const report = await runSmokeTest();
-  await mkdir(artifactsDir, { recursive: true });
-  const reportPath = path.join(artifactsDir, "qa-four-x.json");
+  report = {
+    generatedAt: report.generatedAt,
+    ...(await runSmokeTest()),
+    durationMs: Date.now() - startedAt,
+  };
   await writeFile(reportPath, JSON.stringify(report, null, 2));
-  console.log(JSON.stringify({ report: reportPath, ...report }, null, 2));
+  console.log(JSON.stringify({
+    report: path.relative(root, reportPath).split(path.sep).join("/"),
+    ...report,
+  }, null, 2));
 
   if (report.status !== "passed") {
     process.exitCode = 1;
   }
+} catch (error) {
+  report.status = "failed";
+  report.durationMs = Date.now() - startedAt;
+  report.error = error instanceof Error ? error.message : String(error);
+  await writeFile(reportPath, JSON.stringify(report, null, 2));
+  throw error;
 } finally {
   await stopPreviewServer(server);
 }
