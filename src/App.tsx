@@ -839,45 +839,47 @@ export default function App() {
                   onChange={(preset) => applyAutoPreset(preset, "other-selected")}
                 />
 
-                <fieldset className="export-card">
-                  <legend>출력 크기</legend>
-                  {(["original", "2x", "4x"] as const).map((mode) => (
-                    <label key={mode}>
-                      <input
-                        type="radio"
-                        name="output-mode"
-                        value={mode}
-                        checked={outputMode === mode}
-                        disabled={!source || busy || (mode === "4x" && Boolean(fourXDisabledReason))}
-                        onChange={() => setOutputMode(mode)}
-                      />
-                      {mode === "original" ? "Original" : `${mode} 업스케일`}
-                    </label>
-                  ))}
-                  {fourXDisabledReason ? <small>{fourXDisabledReason}</small> : null}
-                  {options.preset === "document" && outputMode === "4x" ? (
-                    <small className="strength-warning">
-                      4x AI 업스케일은 작은 글자 모양을 일부 변경할 수 있습니다. 확대해 확인하세요.
-                    </small>
-                  ) : null}
-                </fieldset>
+                <div className="output-settings">
+                  <fieldset className="export-card">
+                    <legend>출력 크기</legend>
+                    {(["original", "2x", "4x"] as const).map((mode) => (
+                      <label key={mode}>
+                        <input
+                          type="radio"
+                          name="output-mode"
+                          value={mode}
+                          checked={outputMode === mode}
+                          disabled={!source || busy || (mode === "4x" && Boolean(fourXDisabledReason))}
+                          onChange={() => setOutputMode(mode)}
+                        />
+                        {mode === "original" ? "Original" : `${mode} 업스케일`}
+                      </label>
+                    ))}
+                    {fourXDisabledReason ? <small>{fourXDisabledReason}</small> : null}
+                    {options.preset === "document" && outputMode === "4x" ? (
+                      <small className="strength-warning">
+                        4x AI 업스케일은 작은 글자 모양을 일부 변경할 수 있습니다. 확대해 확인하세요.
+                      </small>
+                    ) : null}
+                  </fieldset>
 
-                <fieldset className="export-card">
-                  <legend>저장 형식</legend>
-                  {(["image/png", "image/jpeg"] as const).map((format) => (
-                    <label key={format}>
-                      <input
-                        type="radio"
-                        name="export-format"
-                        value={format}
-                        checked={exportFormat === format}
-                        disabled={!source || busy}
-                        onChange={() => setExportFormat(format)}
-                      />
-                      {format === "image/png" ? "PNG" : "JPG"}
-                    </label>
-                  ))}
-                </fieldset>
+                  <fieldset className="export-card">
+                    <legend>저장 형식</legend>
+                    {(["image/png", "image/jpeg"] as const).map((format) => (
+                      <label key={format}>
+                        <input
+                          type="radio"
+                          name="export-format"
+                          value={format}
+                          checked={exportFormat === format}
+                          disabled={!source || busy}
+                          onChange={() => setExportFormat(format)}
+                        />
+                        {format === "image/png" ? "PNG" : "JPG"}
+                      </label>
+                    ))}
+                  </fieldset>
+                </div>
               </div>
 
               {options.preset === "face-protection" ? (

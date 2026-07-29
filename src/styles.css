@@ -1,3 +1,11 @@
+@font-face {
+  font-family: "Maru Buri";
+  src: url("/fonts/MaruBuri-Regular.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
 :root {
   color-scheme: light;
   font-family: "Aptos", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
@@ -5,7 +13,7 @@
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
 
-  --font-display: "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Georgia, "Apple SD Gothic Neo", serif;
+  --font-display: "Maru Buri", "Noto Serif CJK KR", "AppleMyungjo", "Batang", serif;
   --color-page: #ffffff;
   --color-page-top: #ffffff;
   --color-surface: #ffffff;
@@ -86,6 +94,15 @@ body,
 body {
   margin: 0;
   background: var(--color-page);
+}
+
+html[lang="ko"] body {
+  overflow-wrap: normal;
+  word-break: keep-all;
+}
+
+html[lang="ko"] :where(h1, h2, h3, p, small, label, legend, button, summary, dt, dd) {
+  text-wrap: pretty;
 }
 
 button,
@@ -226,10 +243,11 @@ a {
 }
 
 .hero-panel h1[lang="ko"] {
-  font-family: "Batang", "AppleMyungjo", "Noto Serif CJK KR", var(--font-display);
-  font-size: clamp(2.1rem, 5.2vw, 4.8rem);
-  line-height: 1.04;
-  letter-spacing: -0.065em;
+  font-family: var(--font-display);
+  font-size: clamp(2.2rem, 4.9vw, 4.55rem);
+  font-weight: 400;
+  line-height: 1.08;
+  letter-spacing: -0.045em;
   word-break: keep-all;
 }
 
@@ -396,9 +414,9 @@ a {
   color: var(--color-ink);
   font-family: var(--font-display);
   font-size: var(--font-size-title);
-  font-weight: 500;
-  line-height: 1.15;
-  letter-spacing: -0.035em;
+  font-weight: 400;
+  line-height: 1.25;
+  letter-spacing: -0.025em;
   text-wrap: balance;
 }
 
@@ -536,7 +554,7 @@ a {
 
 .control-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(190px, 0.75fr) minmax(190px, 0.75fr);
+  grid-template-columns: minmax(0, 1.4fr) minmax(190px, 0.75fr) minmax(320px, 1.15fr);
   gap: 0;
   margin-top: var(--space-8);
   overflow: hidden;
@@ -635,17 +653,19 @@ a {
   color: var(--color-warning-text, #8a4b12) !important;
 }
 
-.export-card {
-  position: relative;
+.output-settings {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-left: 1px solid var(--color-border);
 }
 
-.export-card::before {
-  content: "";
-  position: absolute;
-  inset: var(--space-4) auto var(--space-4) 0;
-  width: 1px;
-  background: var(--color-border);
-  pointer-events: none;
+.output-settings .export-card {
+  padding-inline: var(--space-4);
+}
+
+.output-settings .export-card + .export-card {
+  border-left: 1px solid var(--color-border);
 }
 
 .slider-label-row {
@@ -1019,7 +1039,13 @@ input:disabled {
   }
 
   .control-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1.25fr) minmax(170px, 0.72fr) minmax(320px, 1fr);
+  }
+}
+
+@media (max-width: 840px) {
+  .control-grid {
+    grid-template-columns: 1fr 1fr;
   }
 
   .slider-card {
@@ -1027,12 +1053,8 @@ input:disabled {
     border-bottom: 1px solid var(--color-border);
   }
 
-  .export-card:first-of-type {
-    border-left: 0;
-  }
-
-  .export-card:first-of-type::before {
-    display: none;
+  .output-settings {
+    border-left: 1px solid var(--color-border);
   }
 }
 
@@ -1045,14 +1067,6 @@ input:disabled {
   .capability-pill {
     width: 100%;
     min-width: 0;
-  }
-
-  .control-grid {
-    grid-template-columns: 1fr 1fr;
-  }
-
-  .slider-card {
-    grid-column: 1 / -1;
   }
 
   .capability-grid {
@@ -1123,8 +1137,8 @@ input:disabled {
   }
 
   .hero-panel h1[lang="ko"] {
-    font-size: clamp(2.1rem, 9vw, 2.65rem);
-    line-height: 1.08;
+    font-size: clamp(2.15rem, 9vw, 2.72rem);
+    line-height: 1.12;
   }
 
   .hero-actions,
@@ -1156,13 +1170,15 @@ input:disabled {
     grid-column: auto;
   }
 
-  .export-card {
+  .select-control {
     border-left: 0;
     border-top: 1px solid var(--color-border);
   }
 
-  .export-card::before {
-    display: none;
+  .output-settings {
+    grid-template-columns: 1fr 1fr;
+    border-top: 1px solid var(--color-border);
+    border-left: 0;
   }
 
   .preset-card,
@@ -1465,7 +1481,7 @@ input:disabled {
   align-content: start;
   gap: var(--space-2);
   padding: var(--space-6);
-  border-top: 1px solid var(--color-border);
+  border-left: 1px solid var(--color-border);
 }
 
 .select-control > span,
@@ -1578,6 +1594,7 @@ input:disabled {
   margin: 0 0 var(--space-4);
   font-family: var(--font-display);
   font-size: var(--font-size-title);
+  font-weight: 400;
 }
 
 .privacy-dialog p:not(.eyebrow) {
@@ -1603,6 +1620,11 @@ input:disabled {
 @media (max-width: 560px) {
   .processing-progress {
     grid-template-columns: 1fr;
+  }
+
+  .select-control {
+    border-top: 1px solid var(--color-border);
+    border-left: 0;
   }
 
   .progress-copy,
