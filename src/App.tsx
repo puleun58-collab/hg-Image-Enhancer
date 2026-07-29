@@ -814,7 +814,8 @@ export default function App() {
 
                 <div className="output-settings">
                   <fieldset className="export-card">
-                    <legend>출력 크기</legend>
+                    <legend className="sr-only">출력 크기</legend>
+                    <span className="export-heading" aria-hidden="true">출력 크기</span>
                     {(["original", "2x", "4x"] as const).map((mode) => (
                       <label key={mode}>
                         <input
@@ -837,7 +838,8 @@ export default function App() {
                   </fieldset>
 
                   <fieldset className="export-card">
-                    <legend>저장 형식</legend>
+                    <legend className="sr-only">저장 형식</legend>
+                    <span className="export-heading" aria-hidden="true">저장 형식</span>
                     {(["image/png", "image/jpeg"] as const).map((format) => (
                       <label key={format}>
                         <input
