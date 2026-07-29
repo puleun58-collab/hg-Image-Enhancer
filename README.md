@@ -204,7 +204,14 @@ fixture 출처와 라이선스는 `fixtures/README.md`에 있습니다. 생성 �
 
 ## 배포
 
-일반 개발·QA 빌드는 기존 `npm run build`를 사용합니다. Sites 배포는 같은 Vite 결과를 `dist/client`에 정리하고, 정적 asset과 SPA fallback만 담당하는 얇은 Cloudflare Worker를 `dist/server/index.js`로 준비합니다.
+프로덕션은 Vercel 프로젝트 `hg-image-enhancer`에 배포합니다.
+
+- 프로덕션 URL: `https://hg-image-enhancer.vercel.app`
+- 배포 명령: `npx vercel --prod --yes`
+- 사용자 이미지 처리와 얼굴 분석: 배포 후에도 브라우저 내부에서만 실행
+- 로컬 4x 모델: 동일한 Vercel origin의 `/models/` 경로에서 제공
+
+일반 개발·QA 빌드는 기존 `npm run build`를 사용합니다. Sites 호환 빌드가 필요한 경우 같은 Vite 결과를 `dist/client`에 정리하고, 정적 asset과 SPA fallback만 담당하는 얇은 Cloudflare Worker를 `dist/server/index.js`로 준비합니다.
 
 ```bash
 npm run build:sites
