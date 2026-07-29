@@ -28,6 +28,13 @@ import {
 } from "./lib/image";
 import { DEFAULT_JPEG_QUALITY } from "./lib/export";
 import { processImageRequest } from "./lib/enhance";
+import type { EnhancementPreset } from "./lib/enhancementParameters";
+import {
+  detectImageScene,
+  getSceneDescription,
+  getSceneLabel,
+  type SceneAnalysis,
+} from "./lib/sceneDetection";
 import { Button, SectionHeader, StatusBadge, WorkflowSteps } from "./ui";
 
 type ExportFormat = "image/png" | "image/jpeg";
@@ -42,7 +49,13 @@ type PendingSource = {
   decision: OversizeDecision | null;
 };
 
-const DEFAULT_STRENGTH = 0.55;
+type CachedResult = {
+  key: string;
+  result: ProcessResponse;
+};
+
+const DEFAULT_PRESET: EnhancementPreset = "natural";
+const DEFAULT_STRENGTH = 0.4;
 const COMPARE_MIN = 0;
 const COMPARE_MAX = 100;
 const PROCESS_DEBOUNCE_MS = 180;
@@ -166,6 +179,10 @@ function getFormatLabel(mimeType: ExportFormat) {
   return mimeType === "image/png" ? "PNG" : "JPG";
 }
 
+function getPresetLabel(preset: EnhancementPreset) {
+  return preset === "natural" ? "자연스럽게" : "선명하게";
+}
+
 function buildBlockedMessage(capabilities: CapabilityReport) {
   if (capabilities.reason) {
     return capabilities.reason;
@@ -220,6 +237,8 @@ export default function App() {
   const [source, setSource] = useState<ImageSource | null>(null);
   const [pendingSource, setPendingSource] = useState<PendingSource | null>(null);
   const [result, setResult] = useState<ProcessResponse | null>(null);
+  const [sceneAnalysis, setSceneAnalysis] = useState<SceneAnalysis | null>(null);
+  const [preset, setPreset] = useState<EnhancementPreset>(DEFAULT_PRESET);
   const [strength, setStrength] = useState(DEFAULT_STRENGTH);
   const [exportFormat, setExportFormat] = useState<ExportFormat>("image/png");
   const [outputMode, setOutputMode] = useState<OutputMode>("original");
@@ -230,6 +249,8 @@ export default function App() {
   const requestIdRef = useRef(0);
   const debounceRef = useRef<number | null>(null);
   const completedProcessKeyRef = useRef("");
+  const cachedResultRef = useRef<CachedResult | null>(null);
+  const cacheHitCountRef = useRef(0);
   const latestSourceRef = useRef<ImageSource | null>(null);
   const latestPendingSourceRef = useRef<PendingSource | null>(null);
   const latestResultRef = useRef<ProcessResponse | null>(null);
@@ -270,6 +291,11 @@ export default function App() {
       __imageEnhancerDebug?: {
         sourceName: string | null;
         exportFormat: ExportFormat;
+        preset: EnhancementPreset;
+        detectedScene: SceneAnalysis["scene"] | null;
+        recommendedPreset: EnhancementPreset | null;
+        sceneMetrics: SceneAnalysis["metrics"] | null;
+        cacheHitCount: number;
         strength: number;
         previewObjectUrl: string | null;
         exportObjectUrl: string | null;
@@ -285,6 +311,11 @@ export default function App() {
     currentWindow.__imageEnhancerDebug = {
       sourceName: source?.name ?? null,
       exportFormat,
+      preset,
+      detectedScene: sceneAnalysis?.scene ?? null,
+      recommendedPreset: sceneAnalysis?.recommendedPreset ?? null,
+      sceneMetrics: sceneAnalysis?.metrics ?? null,
+      cacheHitCount: cacheHitCountRef.current,
       strength,
       previewObjectUrl: result?.preview.objectUrl ?? null,
       exportObjectUrl: result?.export.objectUrl ?? null,
@@ -298,7 +329,7 @@ export default function App() {
       debugPreviewUrlRef.current = null;
       currentWindow.__imageEnhancerDebug = undefined;
     };
-  }, [exportFormat, outputMode, result, source, strength]);
+  }, [exportFormat, outputMode, preset, result, sceneAnalysis, source, strength]);
 
   useEffect(() => {
     return () => {
@@ -310,6 +341,8 @@ export default function App() {
       revokeObjectUrl(latestSourceRef.current?.objectUrl);
       revokeObjectUrl(latestResultRef.current?.preview.objectUrl);
       revokeObjectUrl(latestResultRef.current?.export.objectUrl);
+      revokeObjectUrl(cachedResultRef.current?.result.preview.objectUrl);
+      revokeObjectUrl(cachedResultRef.current?.result.export.objectUrl);
       revokeObjectUrl(latestPendingSourceRef.current?.source.objectUrl);
     };
   }, []);
@@ -354,10 +387,40 @@ export default function App() {
     });
   }, []);
 
-  const getProcessKey = useCallback((targetSource: ImageSource, targetMode: OutputMode, targetStrength: number, targetFormat: ExportFormat) => {
+  const clearCachedResult = useCallback(() => {
+    const cached = cachedResultRef.current;
+    if (!cached) {
+      return;
+    }
+
+    revokeObjectUrl(cached.result.preview.objectUrl);
+    revokeObjectUrl(cached.result.export.objectUrl);
+    cachedResultRef.current = null;
+  }, []);
+
+  const activateResult = useCallback((nextResult: ProcessResponse, nextKey: string) => {
+    setResult((current) => {
+      const currentKey = completedProcessKeyRef.current;
+      if (current && current !== nextResult) {
+        clearCachedResult();
+        if (currentKey && currentKey !== nextKey) {
+          cachedResultRef.current = { key: currentKey, result: current };
+        } else {
+          revokeObjectUrl(current.preview.objectUrl);
+          revokeObjectUrl(current.export.objectUrl);
+        }
+      }
+
+      completedProcessKeyRef.current = nextKey;
+      return nextResult;
+    });
+  }, [clearCachedResult]);
+
+  const getProcessKey = useCallback((targetSource: ImageSource, targetMode: OutputMode, targetPreset: EnhancementPreset, targetStrength: number, targetFormat: ExportFormat) => {
     return [
       targetSource.objectUrl,
       targetMode,
+      targetPreset,
       clampStrength(targetStrength).toFixed(2),
       targetFormat,
     ].join("|");
@@ -365,7 +428,13 @@ export default function App() {
 
 
   const runProcess = useCallback(
-    async (targetSource: ImageSource, targetMode: OutputMode, targetStrength: number, targetFormat: ExportFormat) => {
+    async (
+      targetSource: ImageSource,
+      targetMode: OutputMode,
+      targetPreset: EnhancementPreset,
+      targetStrength: number,
+      targetFormat: ExportFormat,
+    ) => {
       const processor = processorRef.current;
 
       if (!processor) {
@@ -373,13 +442,31 @@ export default function App() {
       }
 
       const nextRequestId = requestIdRef.current + 1;
-      const processKey = getProcessKey(targetSource, targetMode, targetStrength, targetFormat);
+      const processKey = getProcessKey(
+        targetSource,
+        targetMode,
+        targetPreset,
+        targetStrength,
+        targetFormat,
+      );
+      const cached = cachedResultRef.current;
+      if (cached?.key === processKey) {
+        cachedResultRef.current = null;
+        cacheHitCountRef.current += 1;
+        setErrorMessage(null);
+        activateResult(cached.result, processKey);
+        setComparePosition(50);
+        setPhase("ready");
+        return;
+      }
+
       requestIdRef.current = nextRequestId;
       setErrorMessage(null);
       setPhase("processing");
 
       const response = await processor.process({
         source: targetSource,
+        preset: targetPreset,
         strength: clampStrength(targetStrength),
         outputMode: targetMode,
         outputMimeType: targetFormat,
@@ -392,12 +479,11 @@ export default function App() {
         return;
       }
 
-      completedProcessKeyRef.current = processKey;
-      replaceResult(response);
+      activateResult(response, processKey);
       setComparePosition(50);
       setPhase("ready");
     },
-    [getProcessKey, jpegQuality, replaceResult],
+    [activateResult, getProcessKey, jpegQuality],
   );
 
 
@@ -406,13 +492,15 @@ export default function App() {
       setPendingSource(null);
       replaceSource(targetSource);
       setOutputMode(nextOutputMode);
-      await runProcess(targetSource, nextOutputMode, strength, exportFormat);
+      await runProcess(targetSource, nextOutputMode, preset, strength, exportFormat);
     },
-    [exportFormat, replaceSource, runProcess, strength],
+    [exportFormat, preset, replaceSource, runProcess, strength],
   );
 
   const resetProcessingState = useCallback(() => {
     completedProcessKeyRef.current = "";
+    cacheHitCountRef.current = 0;
+    clearCachedResult();
     if (debounceRef.current !== null) {
       window.clearTimeout(debounceRef.current);
       debounceRef.current = null;
@@ -420,7 +508,7 @@ export default function App() {
     requestIdRef.current += 1;
     processorRef.current?.dispose();
     processorRef.current = capabilities.supported ? createProcessor(capabilities) : null;
-  }, [capabilities]);
+  }, [capabilities, clearCachedResult]);
 
 
   const handleFileChange = useCallback(
@@ -437,10 +525,13 @@ export default function App() {
         replaceResult(null);
         replacePendingSource(null);
         replaceSource(null);
+        setSceneAnalysis(null);
         resetProcessingState();
         const createImageSource = resolveCreateImageSource();
         const getOversizeDecision = resolveGetOversizeDecision();
         const nextSource = await createImageSource(file);
+        const nextSceneAnalysis = await detectImageScene(nextSource).catch(() => null);
+        setSceneAnalysis(nextSceneAnalysis);
         const oversizeDecision = getOversizeDecision(nextSource);
         const isOversize = nextSource.megapixels > oversizeThreshold;
         const nextOutputMode =
@@ -461,7 +552,7 @@ export default function App() {
         setOutputMode(nextOutputMode);
         replaceSource(nextSource);
         setPendingSource(null);
-        await runProcess(nextSource, nextOutputMode, strength, exportFormat);
+        await runProcess(nextSource, nextOutputMode, preset, strength, exportFormat);
 
       } catch (error) {
         setPhase("error");
@@ -470,7 +561,7 @@ export default function App() {
         event.target.value = "";
       }
     },
-    [exportFormat, outputMode, oversizeThreshold, replacePendingSource, replaceResult, replaceSource, resetProcessingState, runProcess, strength],
+    [exportFormat, outputMode, oversizeThreshold, preset, replacePendingSource, replaceResult, replaceSource, resetProcessingState, runProcess, strength],
   );
 
 
@@ -501,13 +592,13 @@ export default function App() {
       resetProcessingState();
 
       try {
-        await runProcess(source, nextOutputMode, strength, exportFormat);
+        await runProcess(source, nextOutputMode, preset, strength, exportFormat);
       } catch (error) {
         setPhase("error");
         setErrorMessage(error instanceof Error ? error.message : "이미지 처리를 완료하지 못했습니다.");
       }
     },
-    [exportFormat, pendingSource, phase, resetProcessingState, runProcess, source, strength],
+    [exportFormat, pendingSource, phase, preset, resetProcessingState, runProcess, source, strength],
   );
 
   const handleExportFormatChange = useCallback(
@@ -521,13 +612,13 @@ export default function App() {
       resetProcessingState();
 
       try {
-        await runProcess(source, outputMode, strength, nextFormat);
+        await runProcess(source, outputMode, preset, strength, nextFormat);
       } catch (error) {
         setPhase("error");
         setErrorMessage(error instanceof Error ? error.message : "이미지 처리를 완료하지 못했습니다.");
       }
     },
-    [outputMode, pendingSource, phase, resetProcessingState, runProcess, source, strength],
+    [outputMode, pendingSource, phase, preset, resetProcessingState, runProcess, source, strength],
   );
 
   useEffect(() => {
@@ -535,7 +626,7 @@ export default function App() {
       return;
     }
 
-    const nextProcessKey = getProcessKey(source, outputMode, strength, exportFormat);
+    const nextProcessKey = getProcessKey(source, outputMode, preset, strength, exportFormat);
     if (completedProcessKeyRef.current === nextProcessKey) {
       return;
     }
@@ -545,7 +636,7 @@ export default function App() {
     }
 
     debounceRef.current = window.setTimeout(() => {
-      runProcess(source, outputMode, strength, exportFormat).catch((error) => {
+      runProcess(source, outputMode, preset, strength, exportFormat).catch((error) => {
         setPhase("error");
         setErrorMessage(error instanceof Error ? error.message : "이미지 처리를 완료하지 못했습니다.");
       });
@@ -557,12 +648,22 @@ export default function App() {
         debounceRef.current = null;
       }
     };
-  }, [exportFormat, getProcessKey, outputMode, phase, result, runProcess, source, strength]);
+  }, [exportFormat, getProcessKey, outputMode, phase, preset, result, runProcess, source, strength]);
 
   const handleStrengthChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
     setStrength(Number(event.target.value));
 
   }, []);
+
+  const handlePresetChange = useCallback((nextPreset: EnhancementPreset) => {
+    setPreset(nextPreset);
+  }, []);
+
+  const handleRecommendedPreset = useCallback(() => {
+    if (sceneAnalysis) {
+      setPreset(sceneAnalysis.recommendedPreset);
+    }
+  }, [sceneAnalysis]);
 
   const updateComparePosition = useCallback((clientX: number) => {
     const frame = compareFrameRef.current;
@@ -622,7 +723,8 @@ export default function App() {
       setPhase("exporting");
       const link = document.createElement("a");
       link.href = result.export.objectUrl;
-      link.download = `${getBaseName(source.name)}-보정본.${getExtension(exportFormat)}`;
+      link.download =
+        `${getBaseName(source.name)}-${getPresetLabel(preset)}-보정본.${getExtension(exportFormat)}`;
       document.body.append(link);
       link.click();
       link.remove();
@@ -631,7 +733,7 @@ export default function App() {
       setPhase("error");
       setErrorMessage(error instanceof Error ? error.message : "파일을 내보내지 못했습니다.");
     }
-  }, [exportFormat, phase, result, source]);
+  }, [exportFormat, phase, preset, result, source]);
 
   const handleRetry = useCallback(async () => {
     if (!source || busy) {
@@ -641,12 +743,12 @@ export default function App() {
     resetProcessingState();
 
     try {
-      await runProcess(source, outputMode, strength, exportFormat);
+      await runProcess(source, outputMode, preset, strength, exportFormat);
     } catch (error) {
       setPhase("error");
       setErrorMessage(error instanceof Error ? error.message : "이미지 처리를 완료하지 못했습니다.");
     }
-  }, [busy, exportFormat, outputMode, resetProcessingState, runProcess, source, strength]);
+  }, [busy, exportFormat, outputMode, preset, resetProcessingState, runProcess, source, strength]);
 
   const capabilityRows = useMemo(
     () => [
@@ -798,6 +900,41 @@ export default function App() {
             />
 
             <div className="control-grid">
+              <fieldset className="preset-card">
+                <legend>보정 프리셋</legend>
+                <div className="preset-options">
+                  <label className={preset === "natural" ? "is-active" : ""}>
+                    <input
+                      type="radio"
+                      name="enhancement-preset"
+                      value="natural"
+                      checked={preset === "natural"}
+                      onChange={() => handlePresetChange("natural")}
+                      disabled={!source || busy || phase === "awaiting-oversize-decision"}
+                    />
+                    <span>
+                      <strong>자연스럽게</strong>
+                      <small>피부와 어두운 영역을 보호하며 부드럽게 보정합니다.</small>
+                    </span>
+                  </label>
+                  <label className={preset === "crisp" ? "is-active" : ""}>
+                    <input
+                      type="radio"
+                      name="enhancement-preset"
+                      value="crisp"
+                      checked={preset === "crisp"}
+                      onChange={() => handlePresetChange("crisp")}
+                      disabled={!source || busy || phase === "awaiting-oversize-decision"}
+                    />
+                    <span>
+                      <strong>선명하게</strong>
+                      <small>문서와 사물의 디테일을 더 또렷하게 보정합니다.</small>
+                    </span>
+                  </label>
+                </div>
+                <small className="preset-hint">같은 강도에서 두 프리셋을 전환해 현재 이미지로 바로 비교할 수 있습니다.</small>
+              </fieldset>
+
               <label className="slider-card" htmlFor="strength">
                 <span className="slider-label-row">
                   <span>보정 강도</span>
@@ -814,6 +951,11 @@ export default function App() {
                   disabled={!source || busy || phase === "awaiting-oversize-decision"}
                 />
                 <small>슬라이더를 움직이면 현재 이미지를 자동으로 다시 처리합니다.</small>
+                {strength >= 0.75 ? (
+                  <small className="strength-warning">
+                    높은 강도에서는 작은 글자, 피부, 어두운 영역이 부자연스러워질 수 있습니다.
+                  </small>
+                ) : null}
               </label>
 
               <fieldset className="export-card">
@@ -883,12 +1025,40 @@ export default function App() {
             </div>
 
             {source ? (
-              <div className="source-meta">
-                <span>{source.name}</span>
-                <span>{formatMegapixels(source.megapixels)}</span>
-                <span>{formatDimensionLabel(source.width, source.height)}</span>
-                <span>{formatBytes(source.estimatedRgbaBytes)}</span>
-              </div>
+              <>
+                <div className="source-meta">
+                  <span>{source.name}</span>
+                  <span>{formatMegapixels(source.megapixels)}</span>
+                  <span>{formatDimensionLabel(source.width, source.height)}</span>
+                  <span>{formatBytes(source.estimatedRgbaBytes)}</span>
+                </div>
+                {sceneAnalysis ? (
+                  <aside className="scene-insight" data-scene={sceneAnalysis.scene}>
+                    <div>
+                      <p>
+                        <span>장면 감지</span>
+                        <strong>{getSceneLabel(sceneAnalysis.scene)}</strong>
+                      </p>
+                      <small>{getSceneDescription(sceneAnalysis.scene)}</small>
+                    </div>
+                    {sceneAnalysis.recommendedPreset === preset ? (
+                      <span className="scene-recommendation">
+                        {getPresetLabel(preset)} 적용 중
+                      </span>
+                    ) : (
+                      <Button
+                        variant="quiet"
+                        type="button"
+                        data-action="apply-scene-preset"
+                        onClick={handleRecommendedPreset}
+                        disabled={busy}
+                      >
+                        {getPresetLabel(sceneAnalysis.recommendedPreset)} 적용
+                      </Button>
+                    )}
+                  </aside>
+                ) : null}
+              </>
             ) : null}
           </section>
 
@@ -940,6 +1110,7 @@ export default function App() {
               action={result ? (
                 <div className="render-meta">
                   <span>{result.strategy === "original" ? "Original" : result.strategy === "original-clamped" ? `${oversizeThreshold}MP로 조정된 Original` : result.strategy === "2x" ? "2x 업스케일" : result.strategy === "2x-clamped" ? `${oversizeThreshold}MP로 조정된 2x 업스케일` : result.strategy === "4x" ? "4x 업스케일" : `${oversizeThreshold}MP로 조정된 4x 업스케일`}</span>
+                  <span>{preset === "natural" ? "자연스럽게" : "선명하게"}</span>
                   <span>{formatDimensionLabel(result.width, result.height)}</span>
                   <span>{result.usedWorker ? "워커 처리" : "메인 스레드 처리"}</span>
                   <span>{Math.round(result.timingMs)} ms</span>

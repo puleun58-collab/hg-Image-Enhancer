@@ -33,6 +33,15 @@ const fixtureNames = {
   noisy: "noisy-low-light-12mp.jpg",
   oversize: "force-downscale-28mp.jpg",
 };
+// Calibrated from the existing small fixtures at 100% strength after highlight protection.
+// The measured maxima were 1.326 luma drift and 0.00349 text halo ratio.
+const qualityGuardThresholds = {
+  meanLuminanceDrift: 2,
+  hazeMeanLuminanceDrift: 0.5,
+  clippingRatioIncrease: 0.005,
+  textHaloPixelRatio: 0.01,
+  presetComparisonTolerance: 0.02,
+};
 
 await rm(artifactsDir, { recursive: true, force: true });
 await mkdir(artifactsDir, { recursive: true });
@@ -219,9 +228,16 @@ async function runTarget(target) {
       && entry.jpg.edgeDriftPercent <= 5
       && entry.jpg.meanChannelDelta <= 18
     ));
+    const qualityGuards = await runQualityGuardChecks(page);
+    const qualityGuardPass = qualityGuards.status === "passed";
+    const downloadFilenamePass = downloads.every((entry) => (
+      entry.suggestedFilename.includes("-자연스럽게-보정본.")
+    ));
     const status = previewTimingPass
       && exportTimingCaptured
       && parityPass
+      && qualityGuardPass
+      && downloadFilenamePass
       && oversizeDownscaled.phase === "ready"
       ? "passed"
       : "failed";
@@ -232,6 +248,8 @@ async function runTarget(target) {
       timings: timingSeries,
       maxPreviewMedianMs,
       parity,
+      qualityGuards,
+      downloadFilenamePass,
       downloads,
       oversizePrompt,
       oversizeDownscaled,
@@ -249,6 +267,10 @@ async function getUiState(page) {
     phaseValue: document.querySelector('[data-phase]')?.getAttribute('data-phase') ?? null,
     sourceName: window.__imageEnhancerDebug?.sourceName ?? null,
     exportFormat: window.__imageEnhancerDebug?.exportFormat ?? null,
+    preset: window.__imageEnhancerDebug?.preset ?? null,
+    detectedScene: window.__imageEnhancerDebug?.detectedScene ?? null,
+    recommendedPreset: window.__imageEnhancerDebug?.recommendedPreset ?? null,
+    cacheHitCount: window.__imageEnhancerDebug?.cacheHitCount ?? 0,
     previewObjectUrl: window.__imageEnhancerDebug?.previewObjectUrl ?? null,
     exportObjectUrl: window.__imageEnhancerDebug?.exportObjectUrl ?? null,
     status: document.querySelector('.live-status p')?.textContent?.trim() ?? '',
@@ -451,6 +473,242 @@ async function captureDownload(page, targetId, fixture, formatLabel, iteration) 
     suggestedFilename,
     savedFile: await fileMetadata(savedPath),
   };
+}
+
+async function runQualityGuardChecks(page) {
+  const fixtures = {
+    text: "text-heavy.png",
+    haze: "haze-heavy.png",
+    noisy: "noisy-low-light.png",
+  };
+  const expectedScenes = {
+    text: "document",
+    haze: "haze",
+    noisy: "low-light",
+  };
+  const metrics = {};
+
+  for (const [kind, fixture] of Object.entries(fixtures)) {
+    await page.goto(previewUrl, { waitUntil: "networkidle" });
+    await uploadAndWait(page, path.join(root, "fixtures", fixture));
+    const defaultState = await getUiState(page);
+
+    await page.locator("#strength").fill("1");
+    await waitForReadyResult(page, fixture, defaultState.previewObjectUrl, 45000);
+    const natural = await collectQualityMetrics(page);
+    const previousState = await getUiState(page);
+
+    await page.locator('input[name="enhancement-preset"][value="crisp"]').check();
+    await waitForReadyResult(page, fixture, previousState.previewObjectUrl, 45000);
+    const crisp = await collectQualityMetrics(page);
+    const crispState = await getUiState(page);
+
+    await page.locator('input[name="enhancement-preset"][value="natural"]').check();
+    await waitForReadyResult(page, fixture, crispState.previewObjectUrl, 45000);
+    const restoredState = await getUiState(page);
+    metrics[kind] = {
+      fixture,
+      expectedScene: expectedScenes[kind],
+      natural,
+      crisp,
+      presetCacheHit: restoredState.cacheHitCount > crispState.cacheHitCount,
+    };
+  }
+
+  const variants = Object.values(metrics).flatMap((entry) => [entry.natural, entry.crisp]);
+  const commonChecks = {
+    dimensionsPreserved: variants.every((entry) => (
+      entry.source.width === entry.output.width
+      && entry.source.height === entry.output.height
+    )),
+    alphaPreserved: variants.every((entry) => entry.output.alphaMismatchPixels === 0),
+    channelsValid: variants.every((entry) => entry.output.invalidChannelValues === 0),
+    scenesDetected: Object.values(metrics).every((entry) => (
+      entry.natural.detectedScene === entry.expectedScene
+      && entry.crisp.detectedScene === entry.expectedScene
+    )),
+    presetCacheUsed: Object.values(metrics).every((entry) => entry.presetCacheHit),
+    luminanceStable: variants.every((entry) => (
+      entry.output.meanLuminanceDrift <= qualityGuardThresholds.meanLuminanceDrift
+    )),
+    blackClippingStable: variants.every((entry) => (
+      entry.output.blackPixelRatio - entry.source.blackPixelRatio
+      <= qualityGuardThresholds.clippingRatioIncrease
+    )),
+    whiteClippingStable: variants.every((entry) => (
+      entry.output.whitePixelRatio - entry.source.whitePixelRatio
+      <= qualityGuardThresholds.clippingRatioIncrease
+    )),
+  };
+  const presetChecks = {
+    naturalTextEdgesBelowCrisp:
+      metrics.text.natural.output.edgeEnergy <= metrics.text.crisp.output.edgeEnergy * 1.005,
+    naturalLowLightBelowCrisp:
+      metrics.noisy.natural.output.shadowHighFrequency
+      <= metrics.noisy.crisp.output.shadowHighFrequency
+        * (1 + qualityGuardThresholds.presetComparisonTolerance),
+    lowLightDoesNotRegress:
+      metrics.noisy.natural.output.shadowHighFrequency
+      <= metrics.noisy.natural.source.shadowHighFrequency
+        * (1 + qualityGuardThresholds.presetComparisonTolerance),
+    textHaloGuard:
+      metrics.text.natural.output.haloPixelRatio <= qualityGuardThresholds.textHaloPixelRatio
+      && metrics.text.crisp.output.haloPixelRatio <= qualityGuardThresholds.textHaloPixelRatio,
+    hazeBrightnessGuard:
+      metrics.haze.natural.output.meanLuminanceDrift
+        <= qualityGuardThresholds.hazeMeanLuminanceDrift
+      && metrics.haze.crisp.output.meanLuminanceDrift
+        <= qualityGuardThresholds.hazeMeanLuminanceDrift,
+  };
+  const passed = Object.values(commonChecks).every(Boolean)
+    && Object.values(presetChecks).every(Boolean);
+
+  return {
+    status: passed ? "passed" : "failed",
+    strength: 1,
+    thresholds: qualityGuardThresholds,
+    checks: {
+      ...commonChecks,
+      ...presetChecks,
+    },
+    metrics,
+  };
+}
+
+async function collectQualityMetrics(page) {
+  return page.evaluate(async () => {
+    const debug = window.__imageEnhancerDebug;
+    const sourceUrl = document.querySelector(".base-image")?.src;
+    if (!debug?.debugPreviewUrl || !sourceUrl) {
+      throw new Error("Quality guard image data is unavailable.");
+    }
+
+    const loadBitmap = async (url) => {
+      const blob = await fetch(url).then((response) => response.blob());
+      return createImageBitmap(blob);
+    };
+    const [sourceBitmap, outputBitmap] = await Promise.all([
+      loadBitmap(sourceUrl),
+      loadBitmap(debug.debugPreviewUrl),
+    ]);
+    const width = outputBitmap.width;
+    const height = outputBitmap.height;
+    const makeCanvas = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      return canvas;
+    };
+    const sourceCanvas = makeCanvas();
+    const outputCanvas = makeCanvas();
+    const sourceContext = sourceCanvas.getContext("2d", { willReadFrequently: true });
+    const outputContext = outputCanvas.getContext("2d", { willReadFrequently: true });
+    if (!sourceContext || !outputContext) {
+      throw new Error("Canvas 2D unavailable during quality guard collection.");
+    }
+    sourceContext.drawImage(sourceBitmap, 0, 0, width, height);
+    outputContext.drawImage(outputBitmap, 0, 0, width, height);
+    const sourceData = sourceContext.getImageData(0, 0, width, height).data;
+    const outputData = outputContext.getImageData(0, 0, width, height).data;
+    const pixelCount = width * height;
+    const lumaAt = (data, x, y) => {
+      const index = (y * width + x) * 4;
+      return data[index] * 0.2126 + data[index + 1] * 0.7152 + data[index + 2] * 0.0722;
+    };
+    const summarize = (data, compareAlpha) => {
+      let luminanceTotal = 0;
+      let blackPixels = 0;
+      let whitePixels = 0;
+      let alphaMismatchPixels = 0;
+      let invalidChannelValues = 0;
+      let edgeTotal = 0;
+      let edgeSamples = 0;
+      let shadowFrequencyTotal = 0;
+      let shadowFrequencySamples = 0;
+      let haloPixels = 0;
+      let edgePixels = 0;
+
+      for (let y = 0; y < height; y += 1) {
+        for (let x = 0; x < width; x += 1) {
+          const index = (y * width + x) * 4;
+          const luminance = lumaAt(data, x, y);
+          luminanceTotal += luminance;
+          if (luminance <= 1) blackPixels += 1;
+          if (luminance >= 254) whitePixels += 1;
+          if (compareAlpha && data[index + 3] !== sourceData[index + 3]) {
+            alphaMismatchPixels += 1;
+          }
+          for (let channel = 0; channel < 4; channel += 1) {
+            const value = data[index + channel];
+            if (!Number.isFinite(value) || value < 0 || value > 255) {
+              invalidChannelValues += 1;
+            }
+          }
+          if (x + 1 < width) {
+            const rightLuminance = lumaAt(data, x + 1, y);
+            const delta = Math.abs(luminance - rightLuminance);
+            edgeTotal += delta;
+            edgeSamples += 1;
+            if (lumaAt(sourceData, x, y) < 80 && lumaAt(sourceData, x + 1, y) < 80) {
+              shadowFrequencyTotal += delta;
+              shadowFrequencySamples += 1;
+            }
+          }
+          if (y + 1 < height) {
+            edgeTotal += Math.abs(luminance - lumaAt(data, x, y + 1));
+            edgeSamples += 1;
+          }
+          if (compareAlpha && x > 0 && y > 0 && x + 1 < width && y + 1 < height) {
+            let sourceMin = 255;
+            let sourceMax = 0;
+            for (let offsetY = -1; offsetY <= 1; offsetY += 1) {
+              for (let offsetX = -1; offsetX <= 1; offsetX += 1) {
+                const sample = lumaAt(sourceData, x + offsetX, y + offsetY);
+                sourceMin = Math.min(sourceMin, sample);
+                sourceMax = Math.max(sourceMax, sample);
+              }
+            }
+            if (sourceMax - sourceMin >= 24) {
+              edgePixels += 1;
+              if (luminance > sourceMax + 3 || luminance < sourceMin - 3) {
+                haloPixels += 1;
+              }
+            }
+          }
+        }
+      }
+
+      return {
+        width,
+        height,
+        meanLuminance: Number((luminanceTotal / pixelCount).toFixed(3)),
+        blackPixelRatio: Number((blackPixels / pixelCount).toFixed(6)),
+        whitePixelRatio: Number((whitePixels / pixelCount).toFixed(6)),
+        alphaMismatchPixels,
+        invalidChannelValues,
+        edgeEnergy: Number((edgeTotal / Math.max(edgeSamples, 1)).toFixed(3)),
+        shadowHighFrequency: Number((
+          shadowFrequencyTotal / Math.max(shadowFrequencySamples, 1)
+        ).toFixed(3)),
+        haloPixelRatio: Number((haloPixels / Math.max(edgePixels, 1)).toFixed(6)),
+      };
+    };
+    const source = summarize(sourceData, false);
+    const output = summarize(outputData, true);
+    output.meanLuminanceDrift = Number(
+      Math.abs(output.meanLuminance - source.meanLuminance).toFixed(3),
+    );
+
+    sourceBitmap.close();
+    outputBitmap.close();
+    return {
+      source,
+      output,
+      detectedScene: debug.detectedScene ?? null,
+      recommendedPreset: debug.recommendedPreset ?? null,
+      sceneMetrics: debug.sceneMetrics ?? null,
+    };
+  });
 }
 
 async function triggerOversizePrompt(page, fixturePath) {

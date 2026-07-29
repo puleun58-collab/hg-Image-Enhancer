@@ -35,7 +35,43 @@ function createImageData(width: number, height: number, fill: (x: number, y: num
   return new TestImageData(data, width, height) as unknown as ImageData;
 }
 
+function meanHorizontalLumaDelta(image: ImageData, onlyShadows = false) {
+  let total = 0;
+  let samples = 0;
+
+  for (let y = 0; y < image.height; y += 1) {
+    for (let x = 0; x + 1 < image.width; x += 1) {
+      const left = (y * image.width + x) * 4;
+      const right = left + 4;
+      const leftLuma =
+        image.data[left] * 0.2126 + image.data[left + 1] * 0.7152 + image.data[left + 2] * 0.0722;
+      const rightLuma =
+        image.data[right] * 0.2126 + image.data[right + 1] * 0.7152 + image.data[right + 2] * 0.0722;
+
+      if (!onlyShadows || (leftLuma < 80 && rightLuma < 80)) {
+        total += Math.abs(leftLuma - rightLuma);
+        samples += 1;
+      }
+    }
+  }
+
+  return total / Math.max(samples, 1);
+}
+
 describe("enhanceImageData", () => {
+  it("keeps zero strength original-like, including alpha", () => {
+    const source = createImageData(4, 3, (x, y) => [
+      20 + x * 40,
+      15 + y * 50,
+      30 + (x + y) * 20,
+      80 + x * 20,
+    ]);
+
+    const result = enhanceImageData(source, 0, "natural");
+
+    expect([...result.data]).toEqual([...source.data]);
+  });
+
   it("reduces isolated noise while preserving image dimensions and alpha", () => {
     const source = createImageData(3, 3, (x, y) => {
       const noisy = x === 1 && y === 1;
@@ -49,6 +85,52 @@ describe("enhanceImageData", () => {
     expect(result.height).toBe(3);
     expect(result.data[center]).toBeLessThan(source.data[center]);
     expect(result.data[center + 3]).toBe(255);
+  });
+
+  it("does not amplify high-frequency detail in deep shadows", () => {
+    const source = createImageData(9, 9, (x, y) => {
+      const value = (x + y) % 2 === 0 ? 14 : 34;
+      return [value + 3, value, value + 5, 210];
+    });
+
+    const natural = enhanceImageData(source, 1, "natural");
+    const crisp = enhanceImageData(source, 1, "crisp");
+    const sourceEnergy = meanHorizontalLumaDelta(source, true);
+
+    expect(meanHorizontalLumaDelta(natural, true)).toBeLessThanOrEqual(sourceEnergy);
+    expect(meanHorizontalLumaDelta(crisp, true)).toBeLessThanOrEqual(sourceEnergy);
+    expect([...natural.data].filter((_, index) => index % 4 === 3))
+      .toEqual([...source.data].filter((_, index) => index % 4 === 3));
+  });
+
+  it("keeps natural edge enhancement below crisp without adding strong-edge clipping", () => {
+    const source = createImageData(11, 7, (x) => {
+      if (x < 4) return [72, 72, 72, 255];
+      if (x < 7) return [118, 118, 118, 255];
+      return [180, 180, 180, 255];
+    });
+
+    const natural = enhanceImageData(source, 1, "natural");
+    const crisp = enhanceImageData(source, 1, "crisp");
+    const naturalEnergy = meanHorizontalLumaDelta(natural);
+    const crispEnergy = meanHorizontalLumaDelta(crisp);
+
+    expect(naturalEnergy).toBeLessThanOrEqual(crispEnergy);
+    expect(Math.min(...natural.data)).toBeGreaterThanOrEqual(70);
+    expect(Math.max(...natural.data)).toBeLessThanOrEqual(255);
+  });
+
+  it("protects bright text backgrounds at maximum crisp strength", () => {
+    const source = createImageData(11, 7, (x, y) => {
+      if (x === 5 || y === 3) return [36, 36, 36, 255];
+      return [248, 248, 248, 255];
+    });
+
+    const crisp = enhanceImageData(source, 1, "crisp");
+    const whitePixels = [...crisp.data].filter((value, index) => index % 4 !== 3 && value === 255);
+
+    expect(whitePixels).toHaveLength(0);
+    expect(Math.max(...crisp.data.filter((_, index) => index % 4 !== 3))).toBeLessThanOrEqual(250);
   });
 
   it("keeps a bright edge feature visibly distinct", () => {
@@ -72,6 +154,22 @@ describe("enhanceImageData", () => {
 });
 
 describe("refineUpscaledImageData", () => {
+  it("uses the same shadow protection for 2x post-processing", () => {
+    const source = createImageData(9, 9, (x, y) => {
+      const value = (x + y) % 2 === 0 ? 18 : 38;
+      return [value, value + 2, value + 4, 190];
+    });
+
+    const natural = refineUpscaledImageData(source, 1, "natural");
+    const crisp = refineUpscaledImageData(source, 1, "crisp");
+    const sourceEnergy = meanHorizontalLumaDelta(source, true);
+
+    expect(meanHorizontalLumaDelta(natural, true)).toBeLessThanOrEqual(sourceEnergy);
+    expect(meanHorizontalLumaDelta(crisp, true)).toBeLessThanOrEqual(sourceEnergy);
+    expect([...natural.data].filter((_, index) => index % 4 === 3))
+      .toEqual([...source.data].filter((_, index) => index % 4 === 3));
+  });
+
   it("boosts edge contrast for upscaled imagery without changing dimensions", () => {
     const source = createImageData(5, 5, (x) => {
       if (x <= 1) {

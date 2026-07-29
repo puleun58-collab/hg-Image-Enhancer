@@ -1,3 +1,5 @@
+import type { EnhancementPreset } from "./lib/enhancementParameters";
+
 export type BrowserBucket =
   | "desktop-chromium"
   | "desktop-firefox"
@@ -58,6 +60,7 @@ export interface ProcessedImageSet {
 
 export interface ProcessRequest {
   source: ImageSource;
+  preset: EnhancementPreset;
   strength: number;
   outputMode: OutputMode;
   outputMimeType: "image/png" | "image/jpeg";

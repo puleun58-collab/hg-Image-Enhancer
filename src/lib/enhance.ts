@@ -1,4 +1,6 @@
 import type { ProcessRequest, ProcessResponse } from "../types";
+import type { EnhancementPreset } from "./enhancementParameters";
+import { getEnhancementParameters } from "./enhancementParameters";
 import { captureDebugPreviewPng, imageDataToRenderResult } from "./export";
 import {
   chooseOutputSizing,
@@ -19,6 +21,16 @@ interface PixelBuffers {
   sharpenBase: Float32Array;
 }
 
+const LUMA_RED = 0.2126;
+const LUMA_GREEN = 0.7152;
+const LUMA_BLUE = 0.0722;
+const DENOISE_SECOND_PASS_THRESHOLD = 0.55;
+const SATURATION_PROTECTION_LOW = 96;
+const SATURATION_PROTECTION_HIGH = 220;
+const HIGHLIGHT_PROTECTION_LOW = 210;
+const HIGHLIGHT_PROTECTION_HIGH = 248;
+const DENOISE_SPATIAL_WEIGHTS = [1, 2, 1, 2, 4, 2, 1, 2, 1] as const;
+
 export async function processImageRequest(
   request: ProcessRequest,
   options: Partial<EnhanceProcessOptions> = {},
@@ -38,19 +50,38 @@ export async function processImageRequest(
       outputSizing.width > request.source.width || outputSizing.height > request.source.height;
     const exportImage = request.outputMode === "4x" && shouldUpscaleOutput
       ? await superResolveEnhancedImageData(
-          renderEnhancedVariant(drawable, request.source.width, request.source.height, strength),
+          renderEnhancedVariant(
+            drawable,
+            request.source.width,
+            request.source.height,
+            request.preset,
+            strength,
+          ),
           outputSizing.width,
           outputSizing.height,
           options.runSuperResolution,
         )
       : shouldUpscaleOutput
         ? upscaleEnhancedImageData(
-            renderEnhancedVariant(drawable, request.source.width, request.source.height, strength),
+            renderEnhancedVariant(
+              drawable,
+              request.source.width,
+              request.source.height,
+              request.preset,
+              strength,
+            ),
             outputSizing.width,
             outputSizing.height,
+            request.preset,
             strength,
           )
-        : renderEnhancedVariant(drawable, outputSizing.width, outputSizing.height, strength);
+        : renderEnhancedVariant(
+            drawable,
+            outputSizing.width,
+            outputSizing.height,
+            request.preset,
+            strength,
+          );
     const previewImage =
       previewSizing.width === outputSizing.width && previewSizing.height === outputSizing.height
         ? cloneImageData(exportImage)
@@ -84,61 +115,131 @@ export function renderEnhancedVariant(
   drawable: ImageBitmap | HTMLImageElement,
   width: number,
   height: number,
+  preset: EnhancementPreset,
   strength: number,
 ): ImageData {
   const source = drawDrawableToImageData(drawable, width, height);
-  return enhanceImageData(source, strength);
+  return enhanceImageData(source, strength, preset);
 }
 
-export function enhanceImageData(source: ImageData, strength: number): ImageData {
-  const normalizedStrength = clampStrength(strength);
+export function enhanceImageData(
+  source: ImageData,
+  strength: number,
+  preset: EnhancementPreset = "natural",
+): ImageData {
+  const parameters = getEnhancementParameters(preset, strength);
   const buffers = createPixelBuffers(source);
-  const denoisePasses = normalizedStrength >= 0.55 ? 2 : 1;
+  const denoisePasses =
+    parameters.denoiseStrength >= DENOISE_SECOND_PASS_THRESHOLD ? 2 : 1;
 
-  edgeAwareDenoise(buffers.source, source.width, source.height, buffers.denoised, normalizedStrength);
-  for (let pass = 1; pass < denoisePasses; pass += 1) {
-    edgeAwareDenoise(buffers.denoised, source.width, source.height, buffers.source, normalizedStrength);
+  if (parameters.denoiseStrength === 0) {
     buffers.denoised.set(buffers.source);
+  } else {
+    edgeAwareDenoise(
+      buffers.source,
+      source.width,
+      source.height,
+      buffers.denoised,
+      parameters.denoiseStrength,
+    );
+    for (let pass = 1; pass < denoisePasses; pass += 1) {
+      edgeAwareDenoise(
+        buffers.denoised,
+        source.width,
+        source.height,
+        buffers.source,
+        parameters.denoiseStrength,
+      );
+      buffers.denoised.set(buffers.source);
+    }
   }
 
-  const hazeRadius = Math.max(2, Math.round(3 + normalizedStrength * 6));
+  const hazeRadius = Math.max(2, Math.round(2 + parameters.dehazeStrength * 10));
   boxBlurRgb(buffers.denoised, source.width, source.height, hazeRadius, buffers.atmosphere);
 
-  const hazeLift = 0.18 + normalizedStrength * 0.42;
   for (let index = 0; index < buffers.dehazed.length; index += 4) {
+    const luminance = getLuminance(buffers.denoised, index);
+    const atmosphereLuminance = getLuminance(buffers.atmosphere, index);
+    const shadowProtection = smoothstep(
+      parameters.shadowLow,
+      parameters.shadowHigh,
+      luminance,
+    );
+    const highlightProtection =
+      1 - smoothstep(HIGHLIGHT_PROTECTION_LOW, HIGHLIGHT_PROTECTION_HIGH, luminance);
+    const dehazeEdgeProtection = 1 - Math.min(
+      1,
+      Math.abs(luminance - atmosphereLuminance) / (parameters.edgeThreshold * 2),
+    );
+    const localDehaze =
+      parameters.dehazeStrength
+      * shadowProtection
+      * highlightProtection
+      * dehazeEdgeProtection;
     const dr = buffers.denoised[index] - buffers.atmosphere[index];
     const dg = buffers.denoised[index + 1] - buffers.atmosphere[index + 1];
     const db = buffers.denoised[index + 2] - buffers.atmosphere[index + 2];
 
-    buffers.dehazed[index] = clampChannel(buffers.denoised[index] + dr * hazeLift);
-    buffers.dehazed[index + 1] = clampChannel(buffers.denoised[index + 1] + dg * hazeLift);
-    buffers.dehazed[index + 2] = clampChannel(buffers.denoised[index + 2] + db * hazeLift);
+    buffers.dehazed[index] = clampChannel(buffers.denoised[index] + dr * localDehaze);
+    buffers.dehazed[index + 1] = clampChannel(
+      buffers.denoised[index + 1] + dg * localDehaze,
+    );
+    buffers.dehazed[index + 2] = clampChannel(
+      buffers.denoised[index + 2] + db * localDehaze,
+    );
     buffers.dehazed[index + 3] = buffers.denoised[index + 3];
   }
 
   boxBlurRgb(buffers.dehazed, source.width, source.height, 1, buffers.sharpenBase);
 
-  const sharpenAmount = 0.12 + normalizedStrength * 0.28;
-  const saturationAmount = 1 + normalizedStrength * 0.05;
   const output = new Uint8ClampedArray(source.data.length);
 
   for (let index = 0; index < output.length; index += 4) {
+    const baseLuminance = getLuminance(buffers.dehazed, index);
+    const blurredLuminance = getLuminance(buffers.sharpenBase, index);
+    const shadowProtection = smoothstep(
+      parameters.shadowLow,
+      parameters.shadowHigh,
+      baseLuminance,
+    );
+    const highlightProtection =
+      1 - smoothstep(HIGHLIGHT_PROTECTION_LOW, HIGHLIGHT_PROTECTION_HIGH, baseLuminance);
+    const edgeMagnitude = Math.abs(baseLuminance - blurredLuminance);
+    const edgeProtection = 1 - Math.min(1, edgeMagnitude / parameters.edgeThreshold);
+    const localSharpen =
+      parameters.sharpenStrength
+      * shadowProtection
+      * highlightProtection
+      * edgeProtection;
     const sharpenedR = clampChannel(
-      buffers.dehazed[index] + (buffers.dehazed[index] - buffers.sharpenBase[index]) * sharpenAmount,
+      buffers.dehazed[index]
+        + (buffers.dehazed[index] - buffers.sharpenBase[index]) * localSharpen,
     );
     const sharpenedG = clampChannel(
-      buffers.dehazed[index + 1] +
-        (buffers.dehazed[index + 1] - buffers.sharpenBase[index + 1]) * sharpenAmount,
+      buffers.dehazed[index + 1]
+        + (buffers.dehazed[index + 1] - buffers.sharpenBase[index + 1]) * localSharpen,
     );
     const sharpenedB = clampChannel(
-      buffers.dehazed[index + 2] +
-        (buffers.dehazed[index + 2] - buffers.sharpenBase[index + 2]) * sharpenAmount,
+      buffers.dehazed[index + 2]
+        + (buffers.dehazed[index + 2] - buffers.sharpenBase[index + 2]) * localSharpen,
     );
-    const luminance = sharpenedR * 0.2126 + sharpenedG * 0.7152 + sharpenedB * 0.0722;
+    const luminance =
+      sharpenedR * LUMA_RED + sharpenedG * LUMA_GREEN + sharpenedB * LUMA_BLUE;
+    const chromaRange =
+      Math.max(sharpenedR, sharpenedG, sharpenedB)
+      - Math.min(sharpenedR, sharpenedG, sharpenedB);
+    const saturationProtection =
+      1 - smoothstep(SATURATION_PROTECTION_LOW, SATURATION_PROTECTION_HIGH, chromaRange);
+    const localSaturation =
+      1 + (parameters.saturationStrength - 1) * saturationProtection;
 
-    output[index] = clampChannel(luminance + (sharpenedR - luminance) * saturationAmount);
-    output[index + 1] = clampChannel(luminance + (sharpenedG - luminance) * saturationAmount);
-    output[index + 2] = clampChannel(luminance + (sharpenedB - luminance) * saturationAmount);
+    output[index] = clampChannel(luminance + (sharpenedR - luminance) * localSaturation);
+    output[index + 1] = clampChannel(
+      luminance + (sharpenedG - luminance) * localSaturation,
+    );
+    output[index + 2] = clampChannel(
+      luminance + (sharpenedB - luminance) * localSaturation,
+    );
     output[index + 3] = source.data[index + 3];
   }
 
@@ -149,10 +250,11 @@ export function upscaleEnhancedImageData(
   source: ImageData,
   width: number,
   height: number,
+  preset: EnhancementPreset,
   strength: number,
 ): ImageData {
   const resized = resizeImageData(source, width, height, "upscale");
-  return refineUpscaledImageData(resized, strength);
+  return refineUpscaledImageData(resized, strength, preset);
 }
 
 export async function superResolveEnhancedImageData(
@@ -173,38 +275,64 @@ export async function superResolveEnhancedImageData(
   return resizeImageData(upscaled, width, height, "preview");
 }
 
-export function refineUpscaledImageData(source: ImageData, strength: number): ImageData {
-  const normalizedStrength = clampStrength(strength);
+export function refineUpscaledImageData(
+  source: ImageData,
+  strength: number,
+  preset: EnhancementPreset = "natural",
+): ImageData {
+  const parameters = getEnhancementParameters(preset, strength);
   const buffers = createPixelBuffers(source);
   boxBlurRgb(buffers.source, source.width, source.height, 1, buffers.sharpenBase);
   boxBlurRgb(buffers.source, source.width, source.height, 3, buffers.atmosphere);
 
-  const sharpenAmount = 0.2 + normalizedStrength * 0.28;
-  const contrastAmount = 0.08 + normalizedStrength * 0.14;
-  const saturationAmount = 1 + normalizedStrength * 0.03;
   const output = new Uint8ClampedArray(source.data.length);
 
   for (let index = 0; index < output.length; index += 4) {
+    const baseLuminance = getLuminance(buffers.source, index);
+    const blurredLuminance = getLuminance(buffers.sharpenBase, index);
+    const shadowProtection = smoothstep(
+      parameters.shadowLow,
+      parameters.shadowHigh,
+      baseLuminance,
+    );
+    const highlightProtection =
+      1 - smoothstep(HIGHLIGHT_PROTECTION_LOW, HIGHLIGHT_PROTECTION_HIGH, baseLuminance);
+    const edgeMagnitude = Math.abs(baseLuminance - blurredLuminance);
+    const edgeProtection = 1 - Math.min(1, edgeMagnitude / parameters.edgeThreshold);
+    const atmosphereLuminance = getLuminance(buffers.atmosphere, index);
+    const dehazeEdgeProtection = 1 - Math.min(
+      1,
+      Math.abs(baseLuminance - atmosphereLuminance) / (parameters.edgeThreshold * 2),
+    );
+    const localSharpen =
+      parameters.upscaleSharpenStrength
+      * shadowProtection
+      * highlightProtection
+      * edgeProtection;
+    const localDehaze =
+      parameters.upscaleDehazeStrength
+      * shadowProtection
+      * highlightProtection
+      * dehazeEdgeProtection;
     const refinedR = clampChannel(
-      buffers.source[index] +
-        (buffers.source[index] - buffers.sharpenBase[index]) * sharpenAmount +
-        (buffers.source[index] - buffers.atmosphere[index]) * contrastAmount,
+      buffers.source[index]
+        + (buffers.source[index] - buffers.sharpenBase[index]) * localSharpen
+        + (buffers.source[index] - buffers.atmosphere[index]) * localDehaze,
     );
     const refinedG = clampChannel(
-      buffers.source[index + 1] +
-        (buffers.source[index + 1] - buffers.sharpenBase[index + 1]) * sharpenAmount +
-        (buffers.source[index + 1] - buffers.atmosphere[index + 1]) * contrastAmount,
+      buffers.source[index + 1]
+        + (buffers.source[index + 1] - buffers.sharpenBase[index + 1]) * localSharpen
+        + (buffers.source[index + 1] - buffers.atmosphere[index + 1]) * localDehaze,
     );
     const refinedB = clampChannel(
-      buffers.source[index + 2] +
-        (buffers.source[index + 2] - buffers.sharpenBase[index + 2]) * sharpenAmount +
-        (buffers.source[index + 2] - buffers.atmosphere[index + 2]) * contrastAmount,
+      buffers.source[index + 2]
+        + (buffers.source[index + 2] - buffers.sharpenBase[index + 2]) * localSharpen
+        + (buffers.source[index + 2] - buffers.atmosphere[index + 2]) * localDehaze,
     );
-    const luminance = refinedR * 0.2126 + refinedG * 0.7152 + refinedB * 0.0722;
 
-    output[index] = clampChannel(luminance + (refinedR - luminance) * saturationAmount);
-    output[index + 1] = clampChannel(luminance + (refinedG - luminance) * saturationAmount);
-    output[index + 2] = clampChannel(luminance + (refinedB - luminance) * saturationAmount);
+    output[index] = refinedR;
+    output[index + 1] = refinedG;
+    output[index + 2] = refinedB;
     output[index + 3] = source.data[index + 3];
   }
 
@@ -235,7 +363,7 @@ function edgeAwareDenoise(
   strength: number,
 ): void {
   const edgeFactor = 0.04 + strength * 0.08;
-  const spatialWeights = [1, 2, 1, 2, 4, 2, 1, 2, 1];
+  const inverseStrength = 1 - strength;
 
   for (let y = 0; y < height; y += 1) {
     for (let x = 0; x < width; x += 1) {
@@ -258,7 +386,8 @@ function edgeAwareDenoise(
             input[sampleIndex + 1] * 0.7152 +
             input[sampleIndex + 2] * 0.0722;
           const lumaDelta = Math.abs(sampleLuma - centerLuma);
-          const edgeWeight = spatialWeights[weightIndex] / (1 + lumaDelta * edgeFactor);
+          const edgeWeight =
+            DENOISE_SPATIAL_WEIGHTS[weightIndex] / (1 + lumaDelta * edgeFactor);
 
           weightSum += edgeWeight;
           r += input[sampleIndex] * edgeWeight;
@@ -268,9 +397,11 @@ function edgeAwareDenoise(
         }
       }
 
-      output[index] = r / weightSum;
-      output[index + 1] = g / weightSum;
-      output[index + 2] = b / weightSum;
+      output[index] = input[index] * inverseStrength + (r / weightSum) * strength;
+      output[index + 1] =
+        input[index + 1] * inverseStrength + (g / weightSum) * strength;
+      output[index + 2] =
+        input[index + 2] * inverseStrength + (b / weightSum) * strength;
       output[index + 3] = input[index + 3];
     }
   }
@@ -445,4 +576,19 @@ function clampIndex(value: number, limit: number): number {
 
 function clampChannel(value: number): number {
   return Math.min(255, Math.max(0, value));
+}
+
+function getLuminance(input: Float32Array, index: number): number {
+  return input[index] * LUMA_RED
+    + input[index + 1] * LUMA_GREEN
+    + input[index + 2] * LUMA_BLUE;
+}
+
+export function smoothstep(edge0: number, edge1: number, value: number): number {
+  if (edge1 <= edge0) {
+    return value >= edge1 ? 1 : 0;
+  }
+
+  const t = Math.min(1, Math.max(0, (value - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
 }
