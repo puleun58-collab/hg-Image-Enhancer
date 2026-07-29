@@ -877,7 +877,6 @@ export default function App() {
                       {format === "image/png" ? "PNG" : "JPG"}
                     </label>
                   ))}
-                  <small>JPG 품질은 {Math.round(DEFAULT_JPEG_QUALITY * 100)}%입니다.</small>
                 </fieldset>
               </div>
 
