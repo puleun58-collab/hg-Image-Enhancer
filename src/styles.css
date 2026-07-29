@@ -553,10 +553,10 @@ a {
 
 .preset-card legend {
   padding: var(--space-6) var(--space-1) 0;
-  font-size: 0.78rem;
-  font-weight: 650;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-size: var(--font-size-body);
+  font-weight: 400;
+  letter-spacing: normal;
+  text-transform: none;
 }
 
 .preset-options {
