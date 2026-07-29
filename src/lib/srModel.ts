@@ -3,6 +3,8 @@ const FOUR_X_MODEL_DTYPE = "q8";
 const FOUR_X_SCALE = 4;
 const FOUR_X_TILE_SIZE = 192;
 const FOUR_X_TILE_OVERLAP = 12;
+import type { CancellationSignal } from "./cancellation";
+import type { ProgressReporter } from "./progress";
 
 type DeviceName = "webgpu" | "wasm";
 
@@ -36,15 +38,28 @@ let transformersPromise: Promise<TransformersModule> | null = null;
 let pipelinePromise: Promise<ImageToImagePipeline> | null = null;
 let pipelineDevice: DeviceName | null = null;
 
-export async function runFourXSuperResolution(source: ImageData): Promise<ImageData> {
+export async function runFourXSuperResolution(
+  source: ImageData,
+  options: {
+    signal: CancellationSignal;
+    reportProgress: ProgressReporter;
+  },
+): Promise<ImageData> {
   try {
+    options.signal.throwIfCancelled();
+    options.reportProgress("loading-model", 0, 1);
     const upscaler = await loadFourXPipeline(await getPreferredDevices());
-    return await runTiledSuperResolutionWith(source, upscaler);
+    options.reportProgress("loading-model", 1, 1);
+    options.signal.throwIfCancelled();
+    return await runTiledSuperResolutionWith(source, upscaler, options);
   } catch (error) {
     if (pipelineDevice === "webgpu") {
       resetPipeline();
+      options.signal.throwIfCancelled();
+      options.reportProgress("loading-model", 0, 1, "WebGPU 대신 로컬 WASM으로 다시 시도합니다.");
       const fallbackUpscaler = await loadFourXPipeline(["wasm"]);
-      return runTiledSuperResolutionWith(source, fallbackUpscaler);
+      options.reportProgress("loading-model", 1, 1);
+      return runTiledSuperResolutionWith(source, fallbackUpscaler, options);
     }
 
     throw error;
@@ -179,10 +194,19 @@ function rawImageToImageData(image: RawImageLike): ImageData {
 async function runTiledSuperResolutionWith(
   source: ImageData,
   upscaler: ImageToImagePipeline,
+  options: {
+    signal: CancellationSignal;
+    reportProgress: ProgressReporter;
+  },
 ): Promise<ImageData> {
   const outputWidth = source.width * FOUR_X_SCALE;
   const outputHeight = source.height * FOUR_X_SCALE;
   const output = new Uint8ClampedArray(outputWidth * outputHeight * 4);
+  const columns = Math.ceil(source.width / FOUR_X_TILE_SIZE);
+  const rows = Math.ceil(source.height / FOUR_X_TILE_SIZE);
+  const totalTiles = columns * rows;
+  let completedTiles = 0;
+  options.reportProgress("upscaling", 0, totalTiles);
 
   for (let coreY = 0; coreY < source.height; coreY += FOUR_X_TILE_SIZE) {
     const coreHeight = Math.min(FOUR_X_TILE_SIZE, source.height - coreY);
@@ -191,6 +215,7 @@ async function runTiledSuperResolutionWith(
     const trimTop = coreY - tileY;
 
     for (let coreX = 0; coreX < source.width; coreX += FOUR_X_TILE_SIZE) {
+      options.signal.throwIfCancelled();
       const coreWidth = Math.min(FOUR_X_TILE_SIZE, source.width - coreX);
       const tileX = Math.max(0, coreX - FOUR_X_TILE_OVERLAP);
       const tileRight = Math.min(source.width, coreX + coreWidth + FOUR_X_TILE_OVERLAP);
@@ -198,6 +223,7 @@ async function runTiledSuperResolutionWith(
 
       const tile = extractTile(source, tileX, tileY, tileRight - tileX, tileBottom - tileY);
       const upscaledTile = rawImageToImageData(await upscaler(await imageDataToRawImage(tile)));
+      options.signal.throwIfCancelled();
 
       copyTileRegion(
         upscaledTile,
@@ -210,9 +236,15 @@ async function runTiledSuperResolutionWith(
         coreWidth * FOUR_X_SCALE,
         coreHeight * FOUR_X_SCALE,
       );
+      completedTiles += 1;
+      options.reportProgress("upscaling", completedTiles, totalTiles);
+      await options.signal.checkpoint();
     }
   }
 
+  options.reportProgress("merging", 0, 1);
+  options.signal.throwIfCancelled();
+  options.reportProgress("merging", 1, 1);
   return new ImageData(output, outputWidth, outputHeight);
 }
 

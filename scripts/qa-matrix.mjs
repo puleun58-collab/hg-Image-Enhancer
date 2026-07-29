@@ -63,6 +63,7 @@ try {
 
   report.responsive = await runResponsiveVisual();
   report.accessibility = await runAccessibilityChecks();
+  report.featureWorkflow = await runFeatureWorkflowChecks();
   report.darkMode = await runDarkModeVisual();
   report.mobileSupport = await runMobileSupportVisual();
   report.durationMs = Date.now() - startedAt;
@@ -237,7 +238,7 @@ async function runTarget(target) {
       && exportTimingCaptured
       && parityPass
       && qualityGuardPass
-      && downloadFilenamePass
+      && downloads.every((entry) => entry.suggestedFilename.includes("_enhanced."))
       && oversizeDownscaled.phase === "ready"
       ? "passed"
       : "failed";
@@ -249,7 +250,7 @@ async function runTarget(target) {
       maxPreviewMedianMs,
       parity,
       qualityGuards,
-      downloadFilenamePass,
+      downloadFilenamePass: downloads.every((entry) => entry.suggestedFilename.includes("_enhanced.")),
       downloads,
       oversizePrompt,
       oversizeDownscaled,
@@ -943,11 +944,114 @@ function median(values) {
   return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
 }
 
+async function runFeatureWorkflowChecks() {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 1024 } });
+    const page = await context.newPage();
+    const requests = [];
+    page.on("request", (request) => requests.push(request.url()));
+    await page.goto(previewUrl, { waitUntil: "networkidle" });
+
+    await page.locator('input[type="file"]').setInputFiles(
+      path.join(root, "fixtures", fixtureNames.text),
+    );
+    const cancelButton = page.locator('[data-action="cancel-processing"]');
+    await cancelButton.waitFor({ state: "visible", timeout: 10000 });
+    const progressSemantics = await page.evaluate(() => ({
+      hasProgress: Boolean(document.querySelector("progress")),
+      live: document.querySelector(".processing-progress")?.getAttribute("aria-live") ?? null,
+      stage: document.querySelector(".processing-progress")?.getAttribute("data-progress-stage") ?? null,
+    }));
+    await cancelButton.click();
+    await page.waitForFunction(
+      () => {
+        const phase = document.querySelector("[data-phase]")?.getAttribute("data-phase");
+        return phase === "idle" || phase === "ready";
+      },
+      undefined,
+      { timeout: 15000 },
+    );
+    const cancelled = await page.evaluate(() => ({
+      phase: document.querySelector("[data-phase]")?.getAttribute("data-phase") ?? null,
+      hasError: Boolean(document.querySelector(".error-panel")),
+      sourceName: window.__imageEnhancerDebug?.sourceName ?? null,
+    }));
+
+    const beforeRetry = await getUiState(page);
+    await page.locator('input[type="file"]').setInputFiles(
+      path.join(root, "fixtures", "text-heavy.png"),
+    );
+    await waitForReadyResult(page, "text-heavy.png", beforeRetry.previewObjectUrl, 45000);
+    const recommendation = await page.evaluate(() => ({
+      preset: window.__imageEnhancerDebug?.autoRecommendedPreset ?? null,
+      confidence: window.__imageEnhancerDebug?.recommendationConfidence ?? null,
+      hasCard: Boolean(document.querySelector(".recommendation-card")),
+    }));
+
+    const applyButton = page.locator('[data-action="apply-recommendation"]');
+    await applyButton.click();
+    await page.waitForFunction(
+      () => document.querySelector('input[name="enhancement-mode"][value="document"]')?.checked === true,
+      undefined,
+      { timeout: 5000 },
+    );
+    const beforeDocument = await getUiState(page);
+    await page.getByLabel("출력 색상").selectOption("black-and-white");
+    await page.getByLabel(/OCR 전처리 강화/).check();
+    await waitForReadyResult(page, "text-heavy.png", beforeDocument.previewObjectUrl, 45000);
+    const documentMode = await page.evaluate(() => ({
+      mode: window.__imageEnhancerDebug?.enhancementPreset ?? null,
+      colorMode: document.querySelectorAll(".document-controls select")[1]?.value ?? null,
+      ocrEnabled: document.querySelector(".document-controls input[type=checkbox]")?.checked ?? false,
+    }));
+
+    const beforeFace = await getUiState(page);
+    await page.locator('.mode-options label:has(input[value="face-protection"])').click();
+    await waitForReadyResult(page, "text-heavy.png", beforeFace.previewObjectUrl, 45000);
+    await page.locator(".feature-controls .checkbox-control").click();
+    await page.getByRole("dialog").waitFor({ state: "visible", timeout: 5000 });
+    const privacy = await page.evaluate(() => ({
+      modal: Boolean(document.querySelector('[role="dialog"][aria-modal="true"]')),
+      text: document.querySelector(".privacy-dialog")?.textContent?.includes("서버로 전송되지") ?? false,
+    }));
+    await page.getByRole("button", { name: "취소" }).click();
+
+    const externalRequests = requests.filter((url) => (
+      /^https?:/i.test(url) && new URL(url).origin !== new URL(previewUrl).origin
+    ));
+    const passed = progressSemantics.hasProgress
+      && progressSemantics.live === "polite"
+      && !cancelled.hasError
+      && cancelled.sourceName === fixtureNames.text
+      && recommendation.preset === "document"
+      && recommendation.hasCard
+      && documentMode.mode === "document"
+      && documentMode.ocrEnabled
+      && privacy.modal
+      && privacy.text
+      && externalRequests.length === 0;
+
+    return {
+      status: passed ? "passed" : "failed",
+      progressSemantics,
+      cancelled,
+      recommendation,
+      documentMode,
+      privacy,
+      externalRequests,
+    };
+  } finally {
+    await browser.close();
+  }
+}
+
 function allChecksPassed(currentReport) {
   return currentReport.targets.length === targets.length
     && currentReport.targets.every((target) => target.status === "passed")
     && currentReport.responsive?.status === "passed"
     && currentReport.accessibility?.status === "passed"
+    && currentReport.featureWorkflow?.status === "passed"
     && currentReport.darkMode?.status === "passed"
     && currentReport.mobileSupport?.status === "passed";
 }

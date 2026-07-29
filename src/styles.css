@@ -90,6 +90,7 @@ body {
 
 button,
 input,
+select,
 fieldset,
 legend {
   font: inherit;
@@ -222,6 +223,18 @@ a {
   line-height: 0.92;
   letter-spacing: -0.055em;
   text-wrap: balance;
+}
+
+.hero-panel h1[lang="ko"] {
+  font-family: "Batang", "AppleMyungjo", "Noto Serif CJK KR", var(--font-display);
+  font-size: clamp(2.1rem, 5.2vw, 4.8rem);
+  line-height: 1.04;
+  letter-spacing: -0.065em;
+  word-break: keep-all;
+}
+
+.hero-panel h1 span {
+  display: block;
 }
 
 .hero-copy,
@@ -1109,6 +1122,11 @@ input:disabled {
     line-height: 0.94;
   }
 
+  .hero-panel h1[lang="ko"] {
+    font-size: clamp(2.1rem, 9vw, 2.65rem);
+    line-height: 1.08;
+  }
+
   .hero-actions,
   .hero-actions .button,
   .section-action,
@@ -1229,5 +1247,386 @@ input:disabled {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+.processing-progress,
+.recommendation-card,
+.cancelled-panel,
+.mode-selector,
+.feature-controls,
+.document-controls {
+  margin: var(--space-6) 0;
+  padding: var(--space-6);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-subtle);
+}
+
+.processing-progress {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-4) var(--space-6);
+  border-color: var(--color-brand);
+}
+
+.progress-copy,
+.recommendation-heading,
+.progress-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.progress-copy {
+  grid-column: 1 / -1;
+}
+
+.progress-copy h3,
+.recommendation-heading h3 {
+  margin: var(--space-1) 0 0;
+  font-size: 1.2rem;
+  letter-spacing: -0.02em;
+}
+
+.progress-kicker,
+.recommendation-label {
+  margin: 0;
+  color: var(--color-brand);
+  font-size: var(--font-size-caption);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.progress-percent,
+.confidence-badge,
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.progress-percent {
+  font-size: 1.35rem;
+}
+
+.processing-progress progress {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 10px;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-pill);
+  accent-color: var(--color-brand);
+  background: var(--color-border);
+}
+
+.processing-progress progress::-webkit-progress-bar {
+  background: var(--color-border);
+  border-radius: var(--radius-pill);
+}
+
+.processing-progress progress::-webkit-progress-value {
+  background: var(--color-brand);
+  border-radius: var(--radius-pill);
+}
+
+.progress-meta {
+  color: var(--color-secondary);
+  font-size: 0.88rem;
+}
+
+.progress-message {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--color-secondary);
+}
+
+.processing-progress > .button {
+  align-self: end;
+}
+
+.recommendation-card {
+  border-left: 4px solid var(--color-brand);
+  background:
+    radial-gradient(circle at 92% 6%, color-mix(in srgb, var(--color-brand-soft) 72%, transparent), transparent 38%),
+    var(--color-surface-subtle);
+}
+
+.cancelled-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin: var(--space-6) 0;
+  padding: var(--space-4) var(--space-6);
+  border: 1px solid var(--color-success-border);
+  border-radius: var(--radius-md);
+  background: var(--color-success-soft);
+}
+
+.cancelled-panel p {
+  margin: var(--space-1) 0 0;
+  color: var(--color-secondary);
+}
+
+.confidence-badge {
+  padding: var(--space-2) var(--space-3);
+  color: var(--color-brand);
+  border: 1px solid var(--color-brand);
+  border-radius: var(--radius-pill);
+  font-size: 0.8rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.recommendation-card ul {
+  margin: var(--space-4) 0;
+  padding-left: 1.2rem;
+  color: var(--color-secondary);
+  line-height: 1.65;
+}
+
+.recommendation-state,
+.feature-notice {
+  margin: var(--space-3) 0;
+  color: var(--color-success);
+  font-size: 0.88rem;
+  font-weight: 650;
+}
+
+.recommendation-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.mode-selector,
+.feature-controls,
+.document-controls {
+  min-width: 0;
+}
+
+.mode-selector > legend,
+.feature-controls > legend,
+.document-controls > legend {
+  padding: 0 var(--space-2);
+  font-weight: 700;
+}
+
+.mode-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.mode-options label {
+  display: block;
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  cursor: pointer;
+  transition:
+    border-color var(--duration-fast) ease,
+    transform var(--duration-fast) ease,
+    background var(--duration-fast) ease;
+}
+
+.mode-options label:hover {
+  transform: translateY(-1px);
+  border-color: var(--color-border-strong);
+}
+
+.mode-options label.is-active {
+  border-color: var(--color-brand);
+  background: var(--color-brand-soft);
+}
+
+.mode-options input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.mode-options strong,
+.mode-options small {
+  display: block;
+}
+
+.mode-options small {
+  margin-top: var(--space-2);
+  color: var(--color-secondary);
+  line-height: 1.45;
+}
+
+.select-control {
+  display: grid;
+  align-content: start;
+  gap: var(--space-2);
+  padding: var(--space-6);
+  border-top: 1px solid var(--color-border);
+}
+
+.select-control > span,
+.document-grid label > span {
+  font-weight: 700;
+}
+
+.select-control select,
+.document-grid select {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 var(--space-3);
+  color: var(--color-ink);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+}
+
+.select-control small,
+.document-controls > p {
+  margin: 0;
+  color: var(--color-secondary);
+  line-height: 1.5;
+}
+
+.checkbox-control {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  cursor: pointer;
+}
+
+.checkbox-control input {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  margin-top: 2px;
+  accent-color: var(--color-brand);
+}
+
+.checkbox-control strong,
+.checkbox-control small {
+  display: block;
+}
+
+.checkbox-control small {
+  margin-top: var(--space-1);
+  color: var(--color-secondary);
+  line-height: 1.5;
+}
+
+.checkbox-control.compact {
+  margin-top: var(--space-4);
+}
+
+.document-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+  margin-top: var(--space-4);
+}
+
+.document-grid label {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.document-suggestion {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-top: var(--space-4);
+  padding: var(--space-4);
+  border-left: 3px solid var(--color-warning);
+  background: var(--color-warning-surface);
+}
+
+.document-suggestion > div {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.document-suggestion small {
+  color: var(--color-secondary);
+  line-height: 1.45;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  padding: var(--space-6);
+  background: color-mix(in srgb, var(--color-ink) 58%, transparent);
+  backdrop-filter: blur(8px);
+}
+
+.privacy-dialog {
+  width: min(520px, 100%);
+  padding: var(--space-8);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-raised);
+}
+
+.privacy-dialog h2 {
+  margin: 0 0 var(--space-4);
+  font-family: var(--font-display);
+  font-size: var(--font-size-title);
+}
+
+.privacy-dialog p:not(.eyebrow) {
+  color: var(--color-secondary);
+  line-height: var(--line-height-body);
+}
+
+@media (max-width: 767px) {
+  .mode-options {
+    grid-template-columns: 1fr;
+  }
+
+  .document-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .document-suggestion {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}
+
+@media (max-width: 560px) {
+  .processing-progress {
+    grid-template-columns: 1fr;
+  }
+
+  .progress-copy,
+  .progress-meta,
+  .recommendation-heading {
+    align-items: flex-start;
+  }
+
+  .processing-progress > .button,
+  .recommendation-actions .button {
+    width: 100%;
+  }
+
+  .processing-progress,
+  .recommendation-card,
+  .cancelled-panel,
+  .mode-selector,
+  .feature-controls,
+  .document-controls {
+    padding: var(--space-4);
+  }
+
+  .cancelled-panel {
+    align-items: stretch;
+    flex-direction: column;
   }
 }

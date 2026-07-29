@@ -1,6 +1,11 @@
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { enhanceImageData, refineUpscaledImageData } from "./enhance";
+import {
+  enhanceImageData,
+  enhanceImageDataCooperative,
+  refineUpscaledImageData,
+} from "./enhance";
+import { CancellationToken } from "./cancellation";
 
 class TestImageData {
   data: Uint8ClampedArray;
@@ -59,6 +64,29 @@ function meanHorizontalLumaDelta(image: ImageData, onlyShadows = false) {
 }
 
 describe("enhanceImageData", () => {
+  it("keeps cooperative Worker output byte-identical to the legacy synchronous path", async () => {
+    const source = createImageData(32, 24, (x, y) => [
+      (x * 13 + y * 7) % 256,
+      (x * 5 + y * 17) % 256,
+      (x * 19 + y * 3) % 256,
+      100 + ((x + y) % 156),
+    ]);
+    const synchronous = enhanceImageData(source, 0.67, "natural");
+    const cooperative = await enhanceImageDataCooperative(source, 0.67, "natural");
+    expect([...cooperative.data]).toEqual([...synchronous.data]);
+  });
+
+  it("cancels inside cooperative denoise rows without returning a result", async () => {
+    const source = createImageData(320, 240, (x, y) => {
+      const value = (x * 11 + y * 23) % 256;
+      return [value, value, value, 255];
+    });
+    const token = new CancellationToken();
+    const pending = enhanceImageDataCooperative(source, 0.9, "natural", token);
+    setTimeout(() => token.cancel(), 0);
+    await expect(pending).rejects.toMatchObject({ name: "ProcessingCancelledError" });
+  });
+
   it("keeps zero strength original-like, including alpha", () => {
     const source = createImageData(4, 3, (x, y) => [
       20 + x * 40,

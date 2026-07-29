@@ -6,10 +6,13 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:sites": "npm run build && node scripts/prepare-sites.mjs",
     "preview": "vite preview",
     "test": "vitest run",
     "qa:matrix": "npm run build && node scripts/qa-matrix.mjs",
     "qa:4x": "npm run build && node scripts/qa-four-x.mjs",
+    "qa:presets": "npm run build && node scripts/qa-presets.mjs",
+    "qa:sites": "npm run build:sites && node scripts/qa-sites.mjs",
     "qa:reference": "node scripts/update-qa-reference.mjs",
     "clean:qa": "node scripts/clean-qa.mjs"
   },

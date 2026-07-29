@@ -1,266 +1,224 @@
 # Image Enhancer
 
-브라우저에서 이미지를 보정하고, `Original`, `2x 업스케일`, `4x 업스케일` 결과를 비교한 뒤 PNG/JPG로 저장하는 V1 프로젝트다. `2x 업스케일`은 원본을 먼저 보정한 뒤 업스케일 전용 후처리를 거친 결과를 만들고, `4x 업스케일`은 데스크톱 Chromium에서만 제공되는 모델 기반 초해상도 복원 경로를 사용한다. UI는 화이트톤 배경 위에 블루 포인트, 블루 섹션 제목 기준으로 정리했다.
+Image Enhancer는 업로드한 이미지를 브라우저 안에서 분석하고 보정하는 React + TypeScript 앱입니다. 일반 보정, Original/2x/4x 출력, 전후 비교, PNG/JPG 저장에 자동 프리셋 추천, 처리 진행률·취소, 얼굴 보호, 문서·텍스트 모드를 통합합니다.
 
-## 보정 프리셋
+## 개인정보와 네트워크 원칙
 
-- 기본값은 `자연스럽게`, 강도 40%다. 얼굴·일반 사진·저조도 사진처럼 암부와 강한 경계를 보호해야 하는 이미지에 맞춰 샤프닝, 안개 제거, 채도 증가를 보수적으로 적용한다.
-- `선명하게`는 문서·글자·제품·건물처럼 디테일이 중요한 이미지에 사용한다. `자연스럽게`보다 샤프닝과 안개 제거가 강하지만 암부·고대비 경계 보호는 그대로 유지하며, 기존 최대 강도보다 낮은 상한을 사용한다.
-- 같은 강도에서 두 프리셋을 전환하면 현재 업로드 이미지가 브라우저 안에서 다시 처리된다. 직전 프리셋 결과 한 개는 메모리에만 보관해 왕복 비교를 즉시 복구하며 이미지·출력 모드·저장 형식이 바뀌면 폐기한다.
-- 저장 파일명에는 `자연스럽게` 또는 `선명하게`가 포함된다. 활성 프리셋은 미리보기와 PNG/JPG 내보내기에 동일하게 적용되며 이미지나 선택 기록을 서버로 보내지 않는다.
-- 75% 이상에서는 증가폭이 자동으로 완화되지만 작은 글자, 피부, 어두운 영역이 부자연스러워질 수 있다. 먼저 40% 전후에서 비교하고 필요한 경우에만 높이는 것을 권장한다.
+- 사용자 이미지, 얼굴 좌표, 이미지 특징, 추천 결과를 외부 서버나 API로 전송하지 않습니다.
+- 분석과 보정은 Canvas, Web Worker, 로컬 JavaScript/WASM/ONNX를 사용해 브라우저 안에서 실행합니다.
+- 런타임 CDN import, 원격 모델 다운로드, 외부 분석 API, 원격 telemetry를 사용하지 않습니다.
+- `@huggingface/transformers`는 앱 번들에 포함됩니다. `src/lib/srModel.ts`는 `allowRemoteModels = false`, `allowLocalModels = true`, `localModelPath = "/models/"`를 강제합니다.
+- 이미지 특징, 얼굴 좌표, 분석 결과는 세션 메모리에만 캐시하며 localStorage에 저장하지 않습니다.
+- localStorage에는 얼굴 보호 개인정보 안내 확인 여부만 저장합니다.
+- 얼굴 보호는 얼굴을 복원하거나 새 눈·코·입을 생성하지 않습니다. 기존 픽셀에 적용하는 필터 강도만 마스크로 조절합니다.
 
-### 로컬 장면 감지
+QA는 처리 중 외부 origin 요청이 0건인지 검사합니다. 로컬 모델과 WASM은 앱 자체 origin에서만 요청합니다.
 
-- 업로드할 때 이미지를 최대 96px 축소본으로 한 번 분석해 `저조도`, `문서·텍스트`, `안개·저대비`, `디테일`, `일반 이미지` 중 하나로 표시한다.
-- 밝기 평균·편차, 어두운/밝은 픽셀 비율, 평균 채도, 인접 픽셀 경계량만 사용하는 가벼운 휴리스틱이다. 새 AI 모델, 얼굴 감지, 외부 API, 서버 업로드는 사용하지 않는다.
-- 문서·텍스트와 디테일에는 `선명하게`, 나머지에는 `자연스럽게`를 안내한다. 감지 결과가 프리셋을 자동으로 바꾸지는 않으며 사용자가 `적용` 버튼을 눌러야 한다.
+## 처리 흐름
 
-## 배포 주소
-- 프로덕션: https://hg-image-enhancer.vercel.app
-- 최신 배포는 Vercel 프로덕션 별칭에 연결된다.
-
-### 배포 절차
-
-`master` 브랜치를 GitHub `origin`에 푸시하면 연결된 Vercel 프로젝트가 배포를 시작한다. 자동 배포 상태는 Vercel 대시보드에서 확인하며, 자동 배포를 기다리지 않고 현재 커밋을 명시적으로 프로덕션에 배포해야 할 때는 다음 명령을 사용한다.
-
-```bash
-npx vercel --prod
-```
-
-배포 후에는 프로덕션 주소와 `/models/Xenova/swin2SR-realworld-sr-x4-64-bsrgan-psnr/` 아래의 로컬 모델 파일이 정상 응답하는지 확인한다.
-
-## 요구 환경
-- Node.js 20+
-- npm 10+
-- 자동 브라우저 검증까지 실행할 경우 Playwright 브라우저 설치 필요
-- V1 공식 지원 범위는 데스크톱 Chromium / 데스크톱 Firefox다.
-- `4x 업스케일`은 현재 데스크톱 Chromium에서만 지원한다.
-- 모바일 브라우저에서는 동작하더라도 출시 지원 범위로 보지 않는다.
-
-## 설치 방법
-```bash
-npm install
-```
-
-### 4x 로컬 모델과 검증
-
-- 추론 런타임은 `@huggingface/transformers@3.8.1`을 번들하며 외부 CDN 모듈을 import하지 않는다.
-- 모델은 `public/models/Xenova/swin2SR-realworld-sr-x4-64-bsrgan-psnr/`에 고정 리비전으로 보관한다.
-- 출처, 고정 리비전, 파일별 SHA-256은 모델 폴더의 `SOURCE.md`에서 확인할 수 있고, 모델 라이선스는 같은 폴더의 `LICENSE`에 보관한다.
-- ONNX WASM은 Vite가 해시된 `/assets/` 자산으로 생성한다. 배포 시 모델 약 21.4MB와 WASM 약 21.6MB에 장기 캐시 헤더 사용을 권장한다.
-- 아래 명령은 실제 4x 결과 크기와 로컬 모델/WASM 요청, 외부 요청 0건을 검증하고 `artifacts/generated/qa-four-x/qa-four-x.json`을 만든다.
-
-```bash
-npm run qa:4x
-```
-
-자동 브라우저 검증까지 사용할 경우 한 번만 추가로 실행:
-```bash
-npx playwright install chromium firefox
-```
-
-## 실행 방법
-### 1) 개발 서버
-```bash
-npm run dev
-```
-- 기본 Vite 개발 서버가 실행된다.
-- 터미널에 표시된 주소를 브라우저에서 열면 된다.
-
-### 2) 프로덕션 빌드
-```bash
-npm run build
-```
-- 정적 산출물은 `dist/`에 생성된다.
-
-### 3) 빌드 결과 미리보기
-```bash
-npm run preview -- --host 127.0.0.1 --port 4674 --strictPort
-```
-- 로컬에서 최종 빌드 결과를 확인할 때 사용한다.
-- `4674` 포트가 이미 사용 중이면 다른 포트로 바꿔서 실행한다.
-
-## 자동 실행 방법
-### 1) 단위 테스트
-```bash
-npm test
-```
-- `src/lib/*.test.ts` 테스트를 실행한다.
-
-### 2) 자동 브라우저 검증
-```bash
-npm run qa:matrix
-```
-이 명령은 다음을 자동으로 수행한다.
-1. `npm run build` 실행
-2. `vite preview` 서버 실행
-3. 데스크톱 고정 브라우저 매트릭스 검증 실행
-   - 데스크톱 Chromium (`desktop-chromium`)
-   - 데스크톱 Firefox (`desktop-firefox`)
-4. 각 주요 fixture에 대해 미리보기 3회 실행 시간을 수집하고 중앙값을 계산
-5. PNG/JPG 저장 시간, 저장 파일, 미리보기/내보내기 패리티 근거를 `artifacts/generated/qa-matrix/`에 저장
-6. Chromium과 Firefox에서 기존 `text-heavy`, `haze-heavy`, `noisy-low-light` fixture를 강도 100%로 처리해 luminance·클리핑·알파·경계 에너지·암부 고주파·halo 방어 지표 검증
-7. 세 fixture의 장면 분류와 자연스럽게→선명하게→자연스럽게 프리셋 캐시 왕복 검증
-8. 390px 반응형, 키보드 접근성, 처리 중 잠금, 대용량 선택 포커스, 다크 모드 화면을 검증
-9. 실제 Android Chrome UA에서 호환성 차단 화면과 가로 스크롤 여부를 검증
-10. 결과를 `artifacts/generated/qa-matrix/qa-matrix.json`에 저장
-
-주의:
-- `qa:matrix`는 현재 데스크톱 공식 지원 범위만 자동 검증한다.
-- 모바일 브라우저는 출시 지원 범위에 포함하지 않지만, 실제 모바일 UA에서 차단 안내가 정상적으로 표시되는지는 자동 검증한다.
-- 패리티 비교 Canvas는 앱 미리보기와 동일한 `imageSmoothingQuality = "medium"`을 사용해 브라우저 기본 리샘플링 차이를 제거한다.
-- `qa:matrix`와 `qa:4x`는 각자 생성하는 폴더만 실행 전에 정리하며, 실패 시 원인 분석에 필요한 로컬 결과를 남긴다.
-
-### 3) QA 산출물과 대표 자료
-
-- `artifacts/reference/`는 사람이 검토할 대표 검증 자료이며 Git에 포함한다.
-- `artifacts/generated/`는 QA 실행 시 생성되는 전체 결과이며 Git에 포함하지 않는다.
-- 전체 보고서, 브라우저별 스크린샷, PNG/JPG 내보내기 결과는 로컬의 `artifacts/generated/`에서 확인할 수 있다.
-- 일반 QA 실행은 대표 자료를 변경하지 않는다. 최신 `qa:matrix`와 `qa:4x`가 모두 성공한 뒤 `npm run qa:reference`를 명시적으로 실행해야 대표 자료가 갱신된다.
-- `artifacts/generated/`를 삭제해도 다음 QA 실행에서 다시 만들어진다. `npm run clean:qa`는 `generated/`와 `tmp/`만 삭제한다.
-- 자세한 정책과 갱신 조건은 `artifacts/README.md`에 정리되어 있다.
-
-## 폴더 구조
 ```text
-.
-├─ src/
-│  ├─ App.tsx                 # 메인 UI, 업로드/강도/출력 모드/비교/저장 흐름
-│  ├─ main.tsx                # React 진입점
-│  ├─ styles.css              # 화이트톤 배경 + 블루 포인트/섹션 제목/히어로 타이틀/지원 배지 스타일
-│  ├─ types.ts                # 공용 타입 정의
-│  ├─ lib/
-│  │  ├─ capabilities.ts      # 브라우저 지원 판정과 capability 리포트
-│  │  ├─ image.ts             # 이미지 로드, 24MP 출력 제한, 2x/4x 업스케일 sizing 정책
-│  │  ├─ enhancementParameters.ts # 프리셋별 계수·상한·보호 임계값과 고강도 완화 곡선
-│  │  ├─ enhance.ts           # 보정 파이프라인과 2x/4x 업스케일 처리
-│  │  ├─ sceneDetection.ts    # 축소 픽셀 통계 기반 로컬 장면 감지와 프리셋 안내
-│  │  ├─ export.ts            # PNG/JPG Blob 생성과 export 보조 로직
-│  │  ├─ *.test.ts            # 핵심 라이브러리 단위 테스트
-│  │  ├─ srModel.ts           # 4x 모델 로딩, WebGPU/WASM fallback, 타일 기반 초해상도 복원
-│  └─ workers/
-│     └─ enhanceWorker.ts     # 워커 기반 처리 경로
-├─ fixtures/
-│  ├─ text-heavy*.png/jpg     # 텍스트 보존 검증용 샘플
-│  ├─ haze-heavy*.png/jpg     # 안개/저대비 검증용 샘플
-│  ├─ noisy-low-light*.png/jpg# 저조도/노이즈 검증용 샘플
-│  ├─ oversize.png            # 선택형 downscale 경로 검증용 샘플
-│  └─ force-downscale-28mp.jpg# 강제 downscale 경로 검증용 샘플
-├─ scripts/
-│  ├─ qa-matrix.mjs           # 자동 브라우저 QA 스크립트
-│  ├─ qa-four-x.mjs           # 로컬 4x 모델 QA 스크립트
-│  ├─ update-qa-reference.mjs # 성공한 QA 결과로 대표 자료 갱신
-│  └─ clean-qa.mjs            # 로컬 생성 QA 결과만 정리
-├─ artifacts/
-│  ├─ README.md               # QA 산출물 보관·갱신 정책
-│  ├─ reference/              # Git에 포함하는 소수의 대표 검증 자료
-│  │  ├─ browser-smoke-ko.png
-│  │  └─ latest-summary.json
-│  ├─ generated/              # QA마다 재생성되는 로컬 결과, Git 제외
-│  │  ├─ qa-matrix/
-│  │  └─ qa-four-x/
-│  └─ tmp/                    # 실행 중 임시 파일, Git 제외
-├─ index.html                 # Vite HTML 엔트리
-├─ package.json               # 스크립트/의존성 정의
-└─ README.md                  # 현재 문서
+업로드
+→ 최대 512px 분석 이미지 생성
+→ 밝기·색상·edge·noise 특징 추출
+→ 로컬 얼굴 후보 감지
+→ 프리셋 점수와 이유 계산
+→ 사용자 적용 또는 직접 선택
+→ 사진 / 얼굴 보호 / 문서 파이프라인
+→ Original / 2x / 4x
+→ 미리보기
+→ PNG / JPG 내보내기
 ```
 
-## 자주 쓰는 명령 모음
+분석 이미지는 출력 픽셀에 영향을 주지 않습니다. 같은 원본은 `sourceId + analyzerVersion`으로 한 번만 분석하며 강도, 저장 형식, 출력 배율, 문서 세부 설정 변경으로 다시 분석하지 않습니다.
+
+## 진행률과 취소
+
+Worker 메시지는 `type`과 `requestId`를 가진 discriminated union입니다.
+
+- inbound: `process`, `cancel`
+- outbound: `progress`, `success`, `error`, `cancelled`
+- 단계: `preparing`, `analyzing`, `detecting-faces`, `recommending-preset`, `enhancing`, `loading-model`, `upscaling`, `merging`, `rendering-preview`, `exporting`
+
+진행 UI는 전체 퍼센트, 4x 타일 수, 경과 시간과 취소 버튼을 표시합니다. `aria-live="polite"`와 `<progress>`를 사용합니다.
+
+Worker는 요청별 `CancellationToken`을 Map에 보관합니다. 분석 행, 얼굴 후보 군집, 문서 처리 행, 4x 타일 전후와 결과 Blob 생성 전후에 취소를 확인합니다. ONNX 타일 추론은 실행 중인 타일을 완료한 뒤 중단할 수 있습니다. 취소는 오류와 구분하며 원본, 설정과 이전 완료 결과를 유지합니다. Worker를 요청마다 종료하지 않고 재사용합니다.
+
+Worker를 사용할 수 없으면 메인 스레드 fallback이 같은 진행률·취소 인터페이스를 사용합니다. 4x 로컬 모델은 Worker 지원 환경에서만 활성화됩니다.
+
+## 자동 프리셋
+
+지원 프리셋:
+
+| 프리셋 | 주요 신호 | 처리 연결 |
+| --- | --- | --- |
+| 문서·스크린샷 | 높은 edge 밀도, 수평·수직 규칙성, 제한된 색, 글자 구조 | 문서·텍스트 |
+| 인물 | 얼굴 수와 면적, 세로 비율, 문서 점수 억제 | 얼굴 보호 제안 |
+| 풍경 | 넓은 비율, 색상 분산, 불규칙 edge, 낮은 얼굴 비중 | 일반 사진 |
+| 저조도 | 낮은 평균 밝기, 높은 암부 비율, 암부 chroma noise | 일반 사진 + denoise 강화 |
+| 노이즈 제거 | 강한 edge를 제외한 평탄 영역 residual, chroma residual | 일반 사진 + denoise 강화 |
+| 오래된 사진 | 낮은 채도, 따뜻한 색 편향, 낮은 대비, noise 조합 | 일반 사진 |
+| 일반 사진 | 특정 점수가 충분히 높지 않음 | 안전한 기본 보정 |
+
+추천 이유는 최대 2~3개의 자연어 문장으로 표시합니다. 원시 특징과 점수는 `window.__imageEnhancerDebug`에서 개발·QA 용도로만 확인합니다.
+
+임계값:
+
+- 추천 카드 기준: `0.55`
+- 자동 적용 가능 기준: `0.80`
+- 오래된 사진 자동 적용 기준: `0.90`
+
+자동 적용 UI 기본값은 비활성화되어 있으며 현재 구현은 추천을 항상 사용자에게 확인받습니다. 신뢰도가 낮으면 일반 사진으로 fallback합니다. 추천은 휴리스틱이므로 정확하지 않을 수 있고 사용자는 언제든 다른 프리셋을 선택할 수 있습니다. 사용자가 설정을 수정하면 해당 이미지의 추천이 다시 덮어쓰지 않습니다.
+
+### 분석 특징
+
+- 밝기: 평균·중앙값·분산, 암부·명부 비율, local contrast
+- 색상: 평균 채도·분산, RGB spread, 따뜻한 색 편향, chroma residual
+- 구조: Sobel 근사 edge 밀도, 수평·수직 edge 비율, 미세 edge 비율
+- 노이즈: 강한 edge를 제외한 4-neighbor residual과 채널 차이
+- 블러: Laplacian 절대 응답의 역정규화 값
+- 장면 가능성: text, screenshot, portrait, landscape, low-light, old-photo
+
+투명 픽셀은 분석에서 흰 배경 위에 합성한 것으로 계산하고 출력 알파는 보존합니다.
+
+## 얼굴 보호
+
+얼굴 감지는 브라우저가 로컬 Shape Detection API의 `FaceDetector`를 제공하면 이를 우선 사용하고, 그렇지 않으면 저장소 코드의 `local-skin-cluster` 휴리스틱 backend로 전환합니다. 두 방식 모두 이미지를 외부로 보내지 않습니다.
+
+1. 최대 512px 분석본에서 넓은 피부색 범위의 후보 픽셀을 계산합니다.
+2. 4px coarse grid에서 연결 성분을 찾습니다.
+3. 면적, 종횡비, 밀도, 윤곽 변화와 눈·입에 해당할 수 있는 내부 명암 구조로 얼굴 후보를 보수적으로 거릅니다.
+4. 좌표를 원본과 Original/2x/4x 출력 크기로 변환합니다.
+
+외부 라이브러리나 모델을 사용하지 않으므로 별도 모델 라이선스는 없습니다. 감지 결과는 이미지당 한 번만 계산하고 자동 추천과 얼굴 보호가 공유합니다.
+
+보호 마스크는 얼굴 상자보다 넓은 타원, padding과 feather를 사용합니다. 중심 피부 영역은 약한 3×3 가중 blur와 혼합해 과도한 sharpen을 줄입니다. 박스 내 상대 좌표로 눈·눈썹과 입 주변 보호량을 낮춰 기존 디테일을 유지합니다. 여러 얼굴의 마스크는 최대값으로 합성합니다. 얼굴이 없거나 감지가 실패하면 일반 보정으로 완료합니다.
+
+제한: 이 휴리스틱은 측면 얼굴, 매우 작은 얼굴, 강한 색조 조명, 다양한 피부색과 배경의 유사 색에서 로컬 ML detector보다 정확도가 낮습니다. 개인정보 안내 확인 전에는 얼굴 보호를 자동 활성화하지 않습니다.
+
+## 문서·텍스트 모드
+
+문서 모드는 사진 파이프라인을 그대로 재사용하지 않습니다.
+
+```text
+입력 정규화
+→ luminance/chroma 분리
+→ chroma noise 감소
+→ 큰 반경 저주파 배경 추정
+→ 조명·그림자 균일화
+→ 약한 글자 경계 강화
+→ 선택적 모아레 감소
+→ 원본/정리 색상/회색조/적응형 흑백
+→ 선택적 OCR 전처리
+→ 업스케일
+→ 약한 후처리 선명화
+```
+
+문서 유형은 자동, 인쇄 문서, 손글씨, 스크린샷, 간판·촬영 문서를 제공합니다. 색상은 원본, 색상 정리, 회색조, 흑백을 제공합니다. OCR 전처리는 OCR 엔진을 실행하지 않고 적응형 threshold, 작은 잡점 억제, 획 대비를 적용한 OCR 친화 출력만 만듭니다. 촬영 화면 특징이 감지되어도 모아레 감소를 자동으로 켜지 않고 사용자에게 별도 제안합니다. 사용자가 적용한 경우에만 chroma에 더 강한 보수적 blur를 적용합니다.
+
+fixture 비교 결과 현재 순서는 `문서 전처리 → 업스케일 → 약한 선명화`입니다. 배경 추정이 원본의 실제 조명 분포를 사용하고 업스케일 전에 글자/표 선을 분리하므로 작은 합성 문서 fixture에서 배경 편차와 획 연결성이 더 안정적이었습니다.
+
+4x AI 업스케일은 작은 글자 모양을 일부 변경할 수 있습니다. 중요한 문서는 결과를 확대해 확인하세요.
+
+## 브라우저 지원
+
+| 기능 | 데스크톱 Chromium | 데스크톱 Firefox |
+| --- | --- | --- |
+| 일반 보정 | 지원 | 지원 |
+| 진행률·취소 | 지원 | 지원 |
+| 자동 프리셋 | 지원 | 지원 |
+| 문서 모드 | 지원 | 지원 |
+| 얼굴 보호 | 내장 API 우선, 휴리스틱 fallback | 휴리스틱 fallback |
+| Original / 2x | 지원 | 지원 |
+| 4x WebGPU/WASM | 지원 | 미지원 |
+| Worker fallback | 지원 | 지원 |
+| PNG/JPG 저장 | 지원 | 지원 |
+
+앱은 기능별로 지원 여부를 판단합니다. 얼굴 감지나 4x가 제한되어도 일반 처리와 저장을 차단하지 않습니다. 공식 지원 범위는 데스크톱 Chromium과 Firefox이며 모바일 UA에는 지원 제한 안내를 표시합니다.
+
+## 로컬 4x 모델
+
+- 모델: `Xenova/swin2SR-realworld-sr-x4-64-bsrgan-psnr`
+- 고정 revision: `5265ec378455585b81765de45c266b3be324d912`
+- 라이선스: Apache-2.0
+- 로컬 경로: `public/models/Xenova/swin2SR-realworld-sr-x4-64-bsrgan-psnr/`
+- q8 ONNX 크기: 21,438,622 bytes
+- ONNX SHA-256: `9e9bae06e1c280a1f2f5ab093312ee1ec39186afc8912259bb9e3de838f85fb8`
+- 추론 타일: 192px, overlap 12px
+
+전체 파일 목록, 출처, 파일별 SHA-256은 모델 폴더의 `SOURCE.md`와 `LICENSE`에 있습니다.
+
+## 구조
+
+```text
+src/
+├─ components/       진행률, 추천, 모드, 얼굴, 문서, 개인정보 UI
+├─ hooks/            Worker 처리, 진행 상태, 분석 상태
+├─ lib/
+│  ├─ cancellation.ts
+│  ├─ progress.ts
+│  ├─ imageAnalysis.ts
+│  ├─ presetClassifier.ts
+│  ├─ presetConfigurations.ts
+│  ├─ analysisReasons.ts
+│  ├─ analysisCache.ts
+│  ├─ faceDetection.ts
+│  ├─ faceProtection.ts
+│  ├─ documentEnhance.ts
+│  ├─ enhance.ts
+│  └─ srModel.ts
+└─ workers/enhanceWorker.ts
+```
+
+향후 모델 기반 분류로 바꿀 때 `ImageAnalysisFeatures → PresetRecommendation` 계약을 유지한 채 `classifyPreset` 구현만 교체할 수 있습니다. 얼굴 감지도 `FaceDetectionResult` 계약을 유지하면 로컬 WASM/ONNX detector로 교체할 수 있습니다.
+
+## 설치와 실행
+
+요구 환경: Node.js 20+, npm 10+
+
 ```bash
 npm install
+npm run dev
+npm run build
+```
+
+## 테스트와 QA
+
+```bash
 npm test
 npm run build
-npm run dev
-npm run preview -- --host 127.0.0.1 --port 4674 --strictPort
+npm run qa:presets
 npm run qa:matrix
 npm run qa:4x
-npm run qa:reference
-npm run clean:qa
+npm run qa:sites
 ```
 
-## 오류 대응 방법
-### 1) 포트 충돌
-증상:
-- `vite preview` 실행 시 포트 사용 중 오류 발생
+- `npm test`: 기존 보정 회귀와 특징 추출, 분류, 취소, 진행률, 얼굴 마스크, 문서 파이프라인 단위 테스트
+- `qa:presets`: fixture별 추천·점수·신뢰도·이유·분석 시간, 혼동 행렬, 정밀도/재현율과 외부 요청 검사
+- `qa:matrix`: Chromium/Firefox 처리·저장·화질 guard·캐시·390px·키보드·접근성·취소·추천·개인정보 모달·문서 설정
+- `qa:4x`: 로컬 ONNX/WASM 요청, 실제 4배 크기, 외부 runtime 요청 0건
+- `qa:sites`: 배포용 정적 Worker의 루트 문서, SPA fallback, 없는 asset 404 검사
 
-대응:
+fixture 출처와 라이선스는 `fixtures/README.md`에 있습니다. 생성 보고서는 `artifacts/generated/`에 기록되며 기준 자료 갱신은 모든 QA 성공 후 `npm run qa:reference`로 명시적으로 수행합니다.
+
+현재 7개 결정적 합성 프리셋 QA 세트에서는 문서, 인물, 풍경, 저조도, 노이즈 제거, 오래된 사진, 일반 사진이 모두 기대값과 일치했습니다. 최근 기준 평균 분석 시간은 49.9ms, 최대 92.5ms이며 오래된 사진 오탐은 0건입니다. 이 수치는 개발 장비의 합성 입력 기준이며 실제 사진 정확도나 기기 성능을 보장하지 않습니다.
+
+## 배포
+
+일반 개발·QA 빌드는 기존 `npm run build`를 사용합니다. Sites 배포는 같은 Vite 결과를 `dist/client`에 정리하고, 정적 asset과 SPA fallback만 담당하는 얇은 Cloudflare Worker를 `dist/server/index.js`로 준비합니다.
+
 ```bash
-npm run preview -- --host 127.0.0.1 --port 4675 --strictPort
-```
-또는 기존 점유 프로세스를 종료한 뒤 다시 실행한다.
-
-### 2) Playwright 브라우저 없음
-증상:
-- `npm run qa:matrix` 실행 시 브라우저 런치 실패
-
-대응:
-```bash
-npx playwright install chromium firefox
+npm run build:sites
+npm run qa:sites
 ```
 
-### 3) 모바일 브라우저에서 열었을 때 지원 범위가 아닌 경우
-증상:
-- 자동 실행이나 수동 접속은 되더라도 앱이 데스크톱 우선 지원 범위 밖이라고 표시함
+Sites 프로젝트 연결 정보는 `.openai/hosting.json`에 저장합니다. 사용자 이미지 처리와 얼굴 분석은 배포 환경에서도 브라우저 내부에서 실행되며, 배포 Worker는 앱 정적 파일만 제공합니다.
 
-대응:
-- 데스크톱 Chromium 계열 또는 데스크톱 Firefox에서 다시 실행한다.
-- 모바일 동작 확인은 참고용으로만 수행하고, 공식 지원/승인은 데스크톱 기준으로 판단한다.
+## 알려진 제한
 
-### 4) 지원되지 않는 브라우저 메시지 표시
-증상:
-- 앱 상단에 미지원 브라우저로 표시됨
-
-대응:
-- 데스크톱 Chromium 계열
-- 데스크톱 Firefox
-중 하나로 다시 실행한다.
-
-### 5) 대용량 이미지 업로드 후 진행이 막힘
-증상:
-- 24MP를 넘는 이미지 업로드 시 출력 방식 선택 패널이 표시되거나 결과 크기가 자동으로 clamp됨
-
-대응:
-- `Original`은 원본 크기를 우선 사용하되, 최종 결과가 24MP를 넘으면 비율을 유지한 채 자동으로 24MP 이하로 줄인다.
-- `2x`는 가로/세로를 2배로 업스케일하되, 단순 확대가 아니라 원본 보정 뒤 업스케일 전용 후처리를 적용하며, 최종 결과가 24MP를 넘으면 비율을 유지한 채 자동으로 24MP 이하로 줄인다.
-- `4x`는 데스크톱 Chromium에서만 지원하며, 모델 기반 초해상도 복원을 사용한다. 원본이 1.5MP를 넘으면 전체 4배를 유지할 수 없으므로 UI에서 비활성화된다.
-- 더 큰 이미지는 `fixtures/force-downscale-28mp.jpg`처럼 강제 clamp 경로를 타게 된다
-
-### 6) 자동 QA 도중 실패했을 때
-우선 확인할 항목:
-1. `artifacts/generated/qa-matrix/qa-matrix.json`에서 어떤 타깃이 실패했는지 확인
-2. 같은 폴더의 브라우저별 스크린샷과 저장 산출물 확인
-3. 아래 순서로 다시 실행
-```bash
-npm test
-npm run build
-npm run qa:matrix
-```
-
-### 7) 빌드 결과가 이상하게 남아 있을 때
-다시 빌드한다.
-```bash
-npm run build
-```
-필요하면 `dist/`와 `tsconfig*.tsbuildinfo`를 지운 뒤 다시 빌드한다.
-
-## 수동 확인 방법
-1. `npm run dev` 실행
-2. 브라우저에서 앱 열기
-3. 데스크톱 Chromium 또는 데스크톱 Firefox에서 확인
-4. `fixtures/text-heavy.png` 업로드
-5. 장면 감지 결과와 추천 프리셋 적용 버튼 확인
-6. 같은 강도에서 `자연스럽게` / `선명하게`를 왕복해 두 번째 전환이 캐시로 즉시 복구되는지 확인
-7. 두 프리셋을 저장해 파일명에 활성 프리셋이 포함되는지 확인
-8. 75% 이상에서 높은 강도 안내 문구 확인
-9. 슬라이더를 움직여 재처리 확인
-10. `Original` / `2x 업스케일` / `4x 업스케일` 출력 모드 전환 확인
-11. `2x` 선택 시 해상도가 증가하고, `4x`는 작은 원본에서만 활성화되는지 확인
-12. 상태 문구가 결과 크기와 활성 프리셋 기준으로 바뀌는지 확인
-13. `PNG 저장` / `JPG 저장` 버튼 확인
-14. `fixtures/oversize.png`와 `fixtures/force-downscale-28mp.jpg`로 24MP clamp 경로 확인
-15. `2x 업스케일` 결과가 단순히 커지기만 하지 않고, `Original` 대비 가장자리와 대비가 과하게 뭉개지지 않는지 확인
-16. `4x 업스케일`은 데스크톱 Chromium에서만 활성화되고, 작은 원본에서는 실제 4배 결과가 생성되는지 확인
-## 참고
-- `qa:matrix`와 `qa:4x`의 전체 결과는 로컬 전용 산출물이며 실행할 때마다 해당 명령의 폴더를 새로 만든다.
-- 오프라인 4x 추론을 위해 로컬 모델 파일은 저장소에 포함하며, Vercel 정적 배포에서도 `/models/` 경로로 제공한다.
-- `.gjc/` 폴더는 GJC 워크플로 상태/계획/증적용 내부 폴더다.
+- 자동 프리셋은 경량 통계 휴리스틱이며 의미 기반 ML 분류가 아닙니다.
+- 오래된 사진은 낮은 채도와 따뜻한 색 편향을 조합하므로 세피아 필터나 실내 조명에서 오탐할 수 있습니다. 자동 적용 임계값을 0.90으로 높게 유지합니다.
+- 내장 `FaceDetector` 지원 여부는 브라우저와 실행 환경에 따라 다릅니다. 휴리스틱 fallback은 landmark를 사용하지 않아 눈·입 detail 마스크가 상대 좌표 근사입니다.
+- 제품 런타임에 OCR 엔진은 포함하지 않습니다.
+- 모아레 감소는 색상 반복 패턴용 보수적 필터이며 강한 주기성 제거 모델이 아닙니다.
+- 취소는 동기 Canvas 연산 중 즉시 반응하지 않을 수 있고 다음 행 checkpoint 또는 현재 4x 타일 완료 후 반응합니다.
+- 저장소의 재배포 가능한 실제 인물/손글씨/오래된 사진 fixture 범위가 제한적입니다. 실제 이미지 QA는 처리 권한이 있는 로컬 자료로 수행하고 결과를 커밋하지 않아야 합니다.

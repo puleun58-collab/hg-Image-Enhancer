@@ -210,6 +210,13 @@ export async function inspectImageFile(file: File): Promise<ImageSource> {
 
   return {
     file,
+    sourceId: [
+      file.name,
+      file.size,
+      file.lastModified,
+      width,
+      height,
+    ].join(":"),
     name: file.name,
     mimeType,
     width,

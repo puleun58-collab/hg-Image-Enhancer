@@ -1,3 +1,4 @@
+import { forwardRef } from "react";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
@@ -5,10 +6,14 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: "primary" | "secondary" | "quiet";
 };
 
-export function Button({ busy = false, children, className = "", disabled, variant = "secondary", ...props }: ButtonProps) {
+export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
+  { busy = false, children, className = "", disabled, variant = "secondary", ...props },
+  ref,
+) {
   return (
     <button
       {...props}
+      ref={ref}
       className={`button button-${variant} ${className}`.trim()}
       disabled={disabled || busy}
       aria-busy={busy || undefined}
@@ -16,7 +21,7 @@ export function Button({ busy = false, children, className = "", disabled, varia
       <span>{busy ? "처리 중…" : children}</span>
     </button>
   );
-}
+});
 
 type SectionHeaderProps = {
   action?: ReactNode;
@@ -60,8 +65,11 @@ export function WorkflowSteps({ currentStep }: WorkflowStepsProps) {
     <nav className="workflow-nav" aria-label="이미지 보정 단계">
       <ol>
         {workflowSteps.map(({ href, label, step }) => {
-          const state = step < currentStep ? "complete" : step === currentStep ? "current" : "upcoming";
-
+          const state = step < currentStep
+            ? "complete"
+            : step === currentStep
+              ? "current"
+              : "upcoming";
           return (
             <li key={href} data-state={state}>
               <a href={href} aria-current={state === "current" ? "step" : undefined}>
