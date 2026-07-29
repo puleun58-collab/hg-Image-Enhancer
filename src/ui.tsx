@@ -41,15 +41,6 @@ export function SectionHeader({ action, description, title }: SectionHeaderProps
   );
 }
 
-type StatusBadgeProps = {
-  children: ReactNode;
-  className?: string;
-};
-
-export function StatusBadge({ children, className = "" }: StatusBadgeProps) {
-  return <span className={`status-badge ${className}`.trim()}>{children}</span>;
-}
-
 type WorkflowStepsProps = {
   currentStep: 1 | 2 | 3;
 };

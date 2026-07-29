@@ -55,7 +55,7 @@ import { EnhancementModeSelector } from "./components/EnhancementModeSelector";
 import { FaceProtectionControls } from "./components/FaceProtectionControls";
 import { DocumentModeControls } from "./components/DocumentModeControls";
 import { PrivacyNotice } from "./components/PrivacyNotice";
-import { Button, SectionHeader, StatusBadge, WorkflowSteps } from "./ui";
+import { Button, SectionHeader, WorkflowSteps } from "./ui";
 
 type PendingSource = {
   source: ImageSource;
@@ -635,13 +635,6 @@ export default function App() {
     return null;
   }, [fourXSupport, source]);
 
-  const capabilityRows = [
-    ["브라우저", formatBucketLabel(capabilities.bucket)],
-    ["Canvas 2D", capabilities.hasCanvas2D ? "지원" : "미지원"],
-    ["Web Worker", capabilities.hasWorker ? "지원" : "메인 스레드 fallback"],
-    ["OffscreenCanvas", capabilities.hasOffscreenCanvas ? "지원" : "미지원"],
-    ["4x", fourXSupport.supported ? "로컬 모델 지원" : "기능 제한"],
-  ];
   const workflowStep: 1 | 2 | 3 = result && phase === "ready" ? 3 : source ? 2 : 1;
   const promptState = phase === "awaiting-oversize-decision" ? pendingSource : null;
 
@@ -649,6 +642,9 @@ export default function App() {
     <>
       <a className="skip-link" href="#main-content">본문으로 건너뛰기</a>
       <main className="app-shell" id="main-content">
+        <span className="sr-only" data-phase={phase} aria-hidden="true">
+          {formatPhaseLabel(phase)}
+        </span>
         <section className="panel hero-panel">
           <div className="hero-content">
             <p className="eyebrow">브라우저 기반 이미지 보정</p>
@@ -691,29 +687,6 @@ export default function App() {
         </section>
 
         {capabilities.supported ? <WorkflowSteps currentStep={workflowStep} /> : null}
-
-        <section className="panel summary-panel">
-          <SectionHeader
-            title="실행 환경"
-            description="기능별 지원 상태를 확인합니다. 한 기능의 제한이 전체 처리를 막지 않습니다."
-            action={(
-              <StatusBadge className={`phase-${phase}`}>
-                <span data-phase={phase}>{formatPhaseLabel(phase)}</span>
-              </StatusBadge>
-            )}
-          />
-          <details className="capability-details">
-            <summary>환경 세부 정보</summary>
-            <dl className="capability-grid">
-              {capabilityRows.map(([label, value]) => (
-                <div key={label} className="capability-row">
-                  <dt>{label}</dt>
-                  <dd>{value}</dd>
-                </div>
-              ))}
-            </dl>
-          </details>
-        </section>
 
         {!capabilities.supported ? (
           <section className="panel blocked-panel">

@@ -201,11 +201,6 @@ a {
   padding: var(--space-16) var(--space-8);
 }
 
-.summary-panel {
-  padding: var(--space-8);
-  border-bottom: 1px solid var(--color-border);
-}
-
 .hero-panel {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -257,7 +252,6 @@ a {
 
 .hero-copy,
 .section-header p,
-.capability-details > p,
 .prompt-panel p,
 .error-panel p,
 .blocked-panel p,
@@ -422,76 +416,6 @@ a {
 
 .section-action {
   flex: 0 0 auto;
-}
-
-.status-badge {
-  min-height: 32px;
-  padding: 0 var(--space-3);
-  display: inline-flex;
-  align-items: center;
-  border: 1px solid currentColor;
-  border-radius: 2px;
-  color: var(--color-brand-hover);
-  background: var(--color-brand-soft);
-  font-size: 0.74rem;
-  font-weight: 650;
-  letter-spacing: 0.06em;
-  white-space: nowrap;
-}
-
-.status-badge.phase-ready,
-.status-badge.phase-idle {
-  color: var(--color-success);
-  background: var(--color-success-soft);
-}
-
-.status-badge.phase-awaiting-oversize-decision,
-.status-badge.phase-compatibility-blocked {
-  color: var(--color-warning);
-  background: var(--color-warning-soft);
-}
-
-.status-badge.phase-error {
-  color: var(--color-danger);
-  background: var(--color-danger-soft);
-}
-
-.capability-details {
-  margin-top: var(--space-4);
-  border-top: 1px solid var(--color-border);
-}
-
-.capability-details summary {
-  min-height: 44px;
-  display: flex;
-  align-items: center;
-  color: var(--color-secondary);
-  cursor: pointer;
-  font-size: 0.9rem;
-  font-weight: 650;
-}
-
-.capability-grid {
-  margin: var(--space-4) 0 0;
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-2);
-}
-
-.capability-row {
-  padding: var(--space-3) 0;
-  border-top: 1px solid var(--color-border);
-}
-
-.capability-row dt {
-  color: var(--color-muted);
-  font-size: 0.78rem;
-}
-
-.capability-row dd {
-  margin: var(--space-1) 0 0;
-  font-size: 0.92rem;
-  font-weight: 650;
 }
 
 .button {
@@ -699,10 +623,10 @@ input:disabled {
 
 .export-card legend {
   padding: var(--space-6) var(--space-1) 0;
-  font-size: 0.78rem;
+  font-size: 0.82rem;
   font-weight: 650;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  line-height: 1.25;
 }
 
 .export-card label {
@@ -1069,10 +993,6 @@ input:disabled {
     min-width: 0;
   }
 
-  .capability-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
   .section-header {
     align-items: center;
   }
@@ -1121,11 +1041,6 @@ input:disabled {
     border-radius: 0;
   }
 
-  .summary-panel {
-    padding: var(--space-6) var(--space-2);
-    border-radius: 0;
-  }
-
   .hero-panel {
     padding-top: var(--space-10);
     padding-bottom: var(--space-10);
@@ -1161,8 +1076,7 @@ input:disabled {
     align-items: start;
   }
 
-  .control-grid,
-  .capability-grid {
+  .control-grid {
     grid-template-columns: 1fr;
   }
 
@@ -1483,7 +1397,13 @@ input:disabled {
   border-left: 1px solid var(--color-border);
 }
 
-.select-control > span,
+.select-control > span {
+  font-size: 0.82rem;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  line-height: 1.25;
+}
+
 .document-grid label > span {
   font-weight: 700;
 }
