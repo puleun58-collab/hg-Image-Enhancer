@@ -1362,7 +1362,6 @@ input:disabled {
 }
 
 .recommendation-card {
-  border-left: 4px solid var(--color-brand);
   background:
     radial-gradient(circle at 92% 6%, color-mix(in srgb, var(--color-brand-soft) 72%, transparent), transparent 38%),
     var(--color-surface-subtle);

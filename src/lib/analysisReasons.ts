@@ -30,7 +30,8 @@ const REASONS: Record<AutoPreset, (features: ImageAnalysisFeatures) => string[]>
     "오래된 사진 프리셋으로 대비와 색상 균형을 정리하는 것을 추천합니다.",
   ],
   general: () => [
-    "특정 장면의 특징이 뚜렷하지 않아 일반 사진 보정을 추천합니다.",
+    "사진 유형을 하나로 판단하기 어려웠습니다.",
+    "색감과 선명도를 자연스럽게 다듬는 기본 보정을 추천합니다.",
   ],
 };
 

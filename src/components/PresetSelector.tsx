@@ -23,7 +23,7 @@ export function PresetSelector({ value, disabled = false, onChange }: Props) {
           <option key={preset} value={preset}>{AUTO_PRESET_LABELS[preset]}</option>
         ))}
       </select>
-      <small>직접 선택하면 현재 이미지의 자동 추천이 설정을 덮어쓰지 않습니다.</small>
+      <small>직접 선택한 설정은 자동 추천으로 변경되지 않습니다.</small>
     </label>
   );
 }

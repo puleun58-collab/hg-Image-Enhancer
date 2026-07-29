@@ -725,7 +725,7 @@ export default function App() {
             <section className="panel control-panel" id="controls">
               <SectionHeader
                 title="이미지 조정"
-                description="추천은 설정을 자동으로 바꾸지 않습니다. 적용하거나 직접 선택할 수 있습니다."
+                description="분석 결과를 확인한 뒤 추천 설정을 적용하거나 원하는 설정을 직접 선택하세요."
                 action={source ? (
                   <Button variant="quiet" type="button" onClick={() => fileInputRef.current?.click()}>
                     다른 이미지 선택
